@@ -209,7 +209,8 @@ workflow PROFILING {
             }
 
         CAYMAN_PROFILE(ch_input_for_cayman.bam, ch_input_for_cayman.annot)
-        ch_raw_profiles = ch_raw_profiles.mix(CAYMAN_PROFILE.out.out)
+        // the CAZy profiles and the gene counts, each merged into its own table
+        ch_raw_profiles = ch_raw_profiles.mix(CAYMAN_PROFILE.out.out, CAYMAN_PROFILE.out.gene_counts)
         ch_read_count_logs = ch_read_count_logs.mix(CAYMAN_PROFILE.out.log.filter(is_first_annot_log))
         // not the gqlib output with the `category` row, *.feature.txt.gz
         ch_published = ch_published.mix(
@@ -266,8 +267,8 @@ workflow PROFILING {
     }
 
     if (params.run_kraken2) {
-        // the singletons are classified on their own, as single-end reads, as in PathSeq-T2T: their counts are added to
-        // those of the pairs by the merge (KRAKEN2_MERGE), counting each read once
+        // the singletons are classified on their own, as single-end reads, as in PathSeq-T2T: their reports are merged
+        // with those of the pairs (meta.singletons)
         ch_singletons_for_kraken2 = combineReadsWithDatabases(
             singletons.map { meta, fastq -> [meta + [single_end: true, singletons: true], [fastq]] },
             ch_dbs.filter { _type, db_meta, _db -> db_meta.tool == 'kraken2' }
@@ -305,7 +306,7 @@ workflow PROFILING {
         )
 
         // Bracken (--run_bracken, by default with --run_kraken2) re-estimates each Kraken2 report (of the pairs, and of the
-        // singletons, merged as those of Kraken2 by BRACKEN_MERGE), with the k-mer distribution in the Kraken2 database
+        // singletons, merged as those of Kraken2), with the k-mer distribution in the Kraken2 database
         if (runBracken()) {
             ch_input_for_bracken = KRAKEN2_KRAKEN2.out.report
                 .map { meta, report -> [[meta.db_name, meta.type], meta, report] }
@@ -321,7 +322,8 @@ workflow PROFILING {
                 }
 
             BRACKEN_BRACKEN(ch_input_for_bracken.report, ch_input_for_bracken.db)
-            ch_raw_profiles = ch_raw_profiles.mix(BRACKEN_BRACKEN.out.reports)
+            // the Kraken2-style report of the re-estimated reads, with all the ranks, for the merge
+            ch_raw_profiles = ch_raw_profiles.mix(BRACKEN_BRACKEN.out.txt)
             ch_published = ch_published.mix(
                 publishFiles(
                     BRACKEN_BRACKEN.out.reports.mix(BRACKEN_BRACKEN.out.txt),
