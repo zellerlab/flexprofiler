@@ -7,7 +7,6 @@
 // by readAggregationManifests), so that the tables are published with the per-sample outputs they are made from
 //
 
-include { UNTAR                    } from '../../modules/nf-core/untar/main'
 include { READ_COUNTS              } from '../../modules/local/read_counts/main'
 include { STANDARDISATION_PROFILES } from './standardisation_profiles'
 include { MULTIQC_REPORTING        } from './multiqc_reporting'
@@ -20,7 +19,6 @@ include { readCountColumns         } from './utils_zellerlab_flexprofiler_pipeli
 workflow AGGREGATE_PUBLISHED {
     take:
     samplesheet // [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ], the runs of the samples to aggregate
-    databases   // [ db_meta, db_path ], from --databases
 
     main:
     def source = aggregationOutdir()
@@ -31,7 +29,8 @@ workflow AGGREGATE_PUBLISHED {
         .unique()
         .toSortedList { a, b -> a.toString() <=> b.toString() }
 
-    // the profiles of the enabled profilers, as emitted by PROFILING: [ meta, profile ], or [ meta, [ profiles ] ]
+    // the profiles of the enabled profilers, as emitted by PROFILING (and the reads per host gene of PATHSEQ_T2T):
+    // [ meta, profile ], or [ meta, [ profiles ] ]
     ch_profiles = ch_ids.flatMap { ids ->
         readAggregationManifests('profiles', ids)
             .findAll { entry -> profilerEnabled(entry.meta.tool) }
@@ -41,17 +40,7 @@ workflow AGGREGATE_PUBLISHED {
             }
     }
 
-    // the mOTUs merges need the database, untarred if it is a .tar.gz, as in FLEXPROFILER
-    ch_dbs = databases
-        .filter { db_meta, _db -> db_meta.tool in ['motus4', 'motus3'] && profilerEnabled(db_meta.tool) }
-        .branch { _db_meta, db ->
-            untar: db.name.endsWith('.tar.gz')
-            skip: true
-        }
-    UNTAR(ch_dbs.untar.map { db_meta, db -> [[id: db.baseName, meta: db_meta], db] })
-    ch_final_dbs = ch_dbs.skip.mix(UNTAR.out.untar.map { meta, db -> [meta.meta, db] })
-
-    STANDARDISATION_PROFILES(ch_profiles, ch_final_dbs)
+    STANDARDISATION_PROFILES(ch_profiles)
 
     // the read counts of all the samples, from the logs and the manifests, which give the file names of the logs
     def columns = readCountColumns()

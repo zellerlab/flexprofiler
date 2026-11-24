@@ -70,3 +70,4 @@ Conventions:
 - Databases ending in `.tar.gz` are untarred once per file, only if their tool is enabled.
 - `conf/zellerlab.config` and `assets/zellerlab_*_databases.csv` hold the lab's institutional profiles (e.g. `zellerlab_shark`). `utils/` has helper scripts (database download, SLURM launcher, samplesheet maker).
 - `TODO.md` lists known limitations and differences from upstream tools.
+- Access values by name, not by integer index, in Groovy and in the scripts of `bin/`: destructure tuples in closure parameters (`{ meta, sample, profile -> ... }`), and carry records as maps (`[sample: ..., profile: ...]`, then `entry.profile`), not lists read as `entry[2]`; in Python unpack (`sample, path = line.split("\t")`, `*columns, last = header`) or use named tuples or dicts, not `fields[0]`. Lists of columns are written out in full rather than sliced.
