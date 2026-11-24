@@ -108,10 +108,6 @@ workflow PIPELINE_INITIALISATION {
     if (params.pathseq_t2t) {
         validatePathseqT2t(samplesheet_rows)
     }
-    // the reads per host gene are counted only by STAR, in PathSeq-T2T
-    if (params.pathseq_t2t_merge_gene_counts && !(params.pathseq_t2t && params.pathseq_t2t_grch38_aligner == 'star')) {
-        error("[zellerlab/flexprofiler] ERROR: --pathseq_t2t_merge_gene_counts merges the reads per host gene counted by STAR, and needs --pathseq_t2t with --pathseq_t2t_grch38_aligner star: please turn it off, or set them")
-    }
     validateAmpliconPrimers(samplesheet_rows)
     // Samples with more than one run are published as analysis-ready reads only after run merging. The runs of a
     // sample are merged separately for each library strategy, so they are counted per sample and strategy
@@ -257,6 +253,8 @@ def profileDirectory(meta) {
         idtaxa:  "idtaxa/${meta.db_name}",
         kraken2: "kraken2/${meta.db_name}",
         bracken: "bracken/${meta.db_name}",
+        // the reads per host gene of PATHSEQ_T2T, with STAR
+        star:    "pathseq_t2t/${meta.db_name}",
     ]
     if (!directories.containsKey(meta.tool)) {
         error("[zellerlab/flexprofiler] ERROR: no output directory known for the profiles of '${meta.tool}'")
@@ -265,10 +263,13 @@ def profileDirectory(meta) {
 }
 
 //
-// Whether the profiles of a profiler (meta.tool of the profiles) are made in this run: run_<tool>, and for Bracken
-// runBracken()
+// Whether the profiles of a profiler (meta.tool of the profiles) are made in this run: run_<tool>, for Bracken
+// runBracken(), and for the reads per host gene (star) --pathseq_t2t with --pathseq_t2t_grch38_aligner star
 //
 def profilerEnabled(tool) {
+    if (tool == 'star') {
+        return params.pathseq_t2t && params.pathseq_t2t_grch38_aligner == 'star'
+    }
     return tool == 'bracken' ? runBracken() : params["run_${tool}"] as Boolean
 }
 

@@ -22,7 +22,6 @@ include { STAR_ALIGN as STAR_GRCH38         } from '../../modules/nf-core/star/a
 include { PATHSEQT2T_PREFILTER              } from '../../modules/local/pathseqt2t/prefilter/main'
 include { PATHSEQT2T_QCFILTER               } from '../../modules/local/pathseqt2t/qcfilter/main'
 include { PATHSEQT2T_T2TFILTER              } from '../../modules/local/pathseqt2t/t2tfilter/main'
-include { STAR_GENECOUNTSMERGE              } from '../../modules/local/star/genecountsmerge/main'
 include { publishFiles                      } from './utils_zellerlab_flexprofiler_pipeline'
 
 workflow PATHSEQ_T2T {
@@ -43,6 +42,7 @@ workflow PATHSEQ_T2T {
     ch_reads_filtered = reads
     ch_singletons = channel.empty()
     ch_read_count_logs = channel.empty()
+    ch_gene_counts = channel.empty()
     ch_published = channel.empty()
 
     if (params.pathseq_t2t) {
@@ -93,25 +93,8 @@ workflow PATHSEQ_T2T {
             ch_published = ch_published
                 .mix(publishFiles(STAR_GRCH38.out.read_per_gene_tab, 'pathseq_t2t/grch38', '*.ReadsPerGene.out.tab'))
                 .mix(publishFiles(STAR_GRCH38.out.log_final, 'pathseq_t2t/grch38', '*.Log.final.out'))
-            // --pathseq_t2t_merge_gene_counts: the reads per host gene of all the samples (or runs, without run
-            // merging), merged into tables, the samples named as in the read counts
-            if (params.pathseq_t2t_merge_gene_counts) {
-                // a sheet of the sample names and the names of their ReadsPerGene.out.tab (staged in the work
-                // directory of the merge, unique as named after the sample), one per line, separated by a tab
-                ch_gene_counts_sheet = STAR_GRCH38.out.read_per_gene_tab
-                    .map { meta, tab -> "${params.perform_runmerging ? meta.id : "${meta.id}_${meta.run_accession}"}\t${tab.name}" }
-                    .collectFile(name: 'grch38_samples.tsv', newLine: true, sort: true)
-                ch_gene_counts_tabs = STAR_GRCH38.out.read_per_gene_tab
-                    .map { _meta, tab -> tab }
-                    .collect()
-                // [ meta, sheet, [tabs] ]
-                ch_gene_counts = ch_gene_counts_sheet
-                    .map { sheet -> [[id: 'grch38'], sheet] }
-                    .combine(ch_gene_counts_tabs.map { tabs -> [tabs] })
-                STAR_GENECOUNTSMERGE(ch_gene_counts)
-                ch_published = ch_published
-                    .mix(publishFiles(STAR_GENECOUNTSMERGE.out.counts.mix(STAR_GENECOUNTSMERGE.out.summary), 'pathseq_t2t/grch38', '*.tsv'))
-            }
+            // the reads per host gene, merged with the profiles (STANDARDISATION_PROFILES), as a profile of GRCh38
+            ch_gene_counts = STAR_GRCH38.out.read_per_gene_tab.map { meta, tab -> [meta + [tool: 'star', db_name: 'grch38'], tab] }
         }
         else {
             BWA_GRCH38(reads, ch_grch38_index, [[], []], false)
@@ -185,6 +168,7 @@ workflow PATHSEQ_T2T {
     reads           = ch_reads_filtered     // channel: [ val(meta), [ reads ] ], the pairs, or the single-end reads
     singletons      = ch_singletons         // channel: [ val(meta), fastq ], paired-end reads left without their mate
     read_count_logs = ch_read_count_logs    // channel: [ val(meta), log ], with the tool in meta.tool
+    gene_counts     = ch_gene_counts        // channel: [ val(meta), ReadsPerGene.out.tab ], with STAR (meta.tool star, meta.db_name grch38)
     mqc             = ch_multiqc_files
     published       = ch_published          // channel: [ file, target ], the files to publish (publishFiles)
 }

@@ -94,7 +94,6 @@ params {
     pathseq_t2t_grch38_bwa_index:    String?
     pathseq_t2t_grch38_star_index:   String?
     pathseq_t2t_grch38_gtf:          String?
-    pathseq_t2t_merge_gene_counts:   Boolean
     pathseq_t2t_chm13_reference:     String?
     pathseq_t2t_chm13_bwa_index:     String?
     pathseq_host_dir:                String?
@@ -114,7 +113,6 @@ params {
     run_idtaxa:                      Boolean
     idtaxa_db_names:                 String?
     idtaxa_threshold:                Integer
-    idtaxa_ranks:                    String?
     run_profile_standardisation:     Boolean
     large_scale:                     Boolean
     large_scale_cleanup:             Boolean
@@ -229,7 +227,6 @@ workflow ZELLERLAB_FLEXPROFILER {
         //
         AGGREGATE_PUBLISHED(
             samplesheet,
-            databases,
         )
         ch_multiqc_report          = AGGREGATE_PUBLISHED.out.multiqc_report
         ch_published               = AGGREGATE_PUBLISHED.out.published
