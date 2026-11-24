@@ -17,7 +17,7 @@ workflow STANDARDISATION_PROFILES {
     ch_profiles_for_merge = profiles
         // gqlib emits the profiles of all its categories together
         .flatMap { meta, files -> (files instanceof List ? files : [files]).collect { profile -> [meta, profile] } }
-        .map { meta, profile -> [mergeOf(meta, profile), mergeSampleName(meta), meta.singletons as Boolean, profile] }
+        .map { meta, profile -> [mergeOf(meta, profile), mergeSampleName(meta), meta.singletons ? true : false, profile] }
 
     // the profiles of each merged file, checked for duplicate samples: [ key, merge, [ profiles ] ]
     ch_profiles_grouped = ch_profiles_for_merge
