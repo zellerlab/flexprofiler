@@ -231,6 +231,9 @@ workflow FLEXPROFILER {
 
     PROFILING(ch_reads_runmerged, ch_singletons, ch_final_dbs)
 
+    // the profiles to merge: those of the profilers, and the reads per host gene of PathSeq-T2T with STAR
+    ch_profiles = PROFILING.out.profiles.mix(PATHSEQ_T2T.out.gene_counts)
+
     /*
         SUBWORKFLOW: READ COUNTS
     */
@@ -264,7 +267,7 @@ workflow FLEXPROFILER {
     // not in the --large_scale runs, each of one processing batch: the run after the last batch merges the profiles of
     // all the batches (AGGREGATE_PUBLISHED)
     if (params.run_profile_standardisation && !params.large_scale) {
-        STANDARDISATION_PROFILES(PROFILING.out.profiles, ch_final_dbs)
+        STANDARDISATION_PROFILES(ch_profiles)
         ch_merged_profiles_published = STANDARDISATION_PROFILES.out.published
     }
     else {
@@ -278,13 +281,14 @@ workflow FLEXPROFILER {
     // --large_scale: per sample, the manifests from which AGGREGATE_PUBLISHED makes the tables of all the samples, as
     // STANDARDISATION_PROFILES and READ_COUNTING do in a run of all of them, one JSON object per line, each with the
     // output directory, which AGGREGATE_PUBLISHED checks against its own:
-    // - of its profiles: their meta map, their paths under the output directory (where PROFILING publishes them), and
+    // - of its profiles: their meta map, their paths under the output directory (where PROFILING, or PATHSEQ_T2T for the
+    //   reads per host gene, publishes them), and
     //   whether the profiler emits a list of files
     // - of its read count logs: the row of the read counts manifest (readCountLabel); the logs are published under their
     //   unique names
     if (params.large_scale) {
         def outdir = aggregationOutdir()
-        ch_profile_manifests_published = PROFILING.out.profiles
+        ch_profile_manifests_published = ch_profiles
             .map { meta, profiles ->
                 def files = profiles instanceof List ? profiles : [profiles]
                 def entry = [

@@ -25,9 +25,10 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
 - [bwa](#bwa) - Optional alignments of the reads to the gene catalogues of cayman and gqlib
 - [cayman](#cayman) - Profiling of carbohydrate-active enzymes from a gene catalogue
 - [gqlib](#gqlib) - Functional profiling from the annotation of a gene catalogue
-- [Kraken2](#kraken2) - Taxonomic classification of the reads, with merged tables of reads
-- [Bracken](#bracken) - Re-estimation of the Kraken2 reads at the species (or another) rank, with a merged table of reads
-- [IDTAXA](#idtaxa) - Taxonomic classification of the amplicon reads, with merged tables per rank
+- [Kraken2](#kraken2) - Taxonomic classification of the reads
+- [Bracken](#bracken) - Re-estimation of the Kraken2 reads at the species (or another) rank
+- [IDTAXA](#idtaxa) - Taxonomic classification of the amplicon reads
+- [Merged profiles](#merged-profiles) - The profiles of all the samples of each profiler and database in one Parquet file (`--run_profile_standardisation`)
 - [Read counts](#read-counts) - Per-run read counts after each preprocessing step and for each profiler and database
 - [Aggregation inputs](#aggregation-inputs) - Per-sample manifests of the profiles and read counts, and the batches done, of a dataset processed in batches (`--large_scale`)
 - [MultiQC](#multiqc) - Aggregate report describing results and QC from the whole pipeline
@@ -250,12 +251,11 @@ This directory and its FASTQ files will only be present if you supply `--save_ru
   - `profile/<db_name>/`
     - `<sample_id>_<db_name>.log`: A log file that contains summary statistics
     - `<sample_id>_<db_name>.out`: A classification file that summarises taxonomic identifiers and their read counts in the profiled sample
-  - `merge/`
-    - `motus4_<db_name>_combined_reports.txt` (or `motus3_...`): A combined profile of all samples aligned to a given database
+  - `merge/motus4_<db_name>.parquet` (or `motus3_...`, `--run_profile_standardisation`): the profiles of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
-Normally `*_combined_reports.txt` is the most useful file for downstream analyses, but the per sample `.out` file can provide additional more specific information. Without `--perform_runmerging`, the files are per run, `<sample_id>_<run_accession>_<db_name>.*`.
+Without `--perform_runmerging`, the files are per run, `<sample_id>_<run_accession>_<db_name>.*`.
 
 ### bwa
 
@@ -284,12 +284,11 @@ This directory is only present if you supply `--save_bwa_alignments`, as the ali
     - `<sample_id>_<db_name>_<annot_db_name>.gene_counts.txt.gz`: The counts of each gene of the catalogue
     - `<sample_id>_<db_name>_<annot_db_name>.aln_stats.txt.gz`: Alignment statistics
     - `<sample_id>_<db_name>_<annot_db_name>.cayman.log`: The log, with the read counts
-  - `merge/<db_name>/<annot_db_name>/`
-    - `<db_name>_<annot_db_name>.cazy.uniq_raw.txt.gz`, `<db_name>_<annot_db_name>.cazy.uniq_rpkm.txt.gz`: The raw and RPKM counts of each CAZy family (rows) in all the samples (columns)
+  - `merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.{cazy,gene_counts}.parquet` (`--run_profile_standardisation`): the CAZy profiles and the gene counts of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
-The `total_reads` and `filtered_reads` rows of the tables are the reads aligned to the gene catalogue and those passing the alignment filters (identity >= 97% and length >= 45). Without `--perform_runmerging`, the files are per run.
+The `total_reads` and `filtered_reads` rows of the CAZy profiles are the reads aligned to the gene catalogue and those passing the alignment filters (identity >= 97% and length >= 45). Without `--perform_runmerging`, the files are per run.
 
 ### gqlib
 
@@ -304,12 +303,11 @@ The `total_reads` and `filtered_reads` rows of the tables are the reads aligned 
     - `<sample_id>_<db_name>_<annot_db_name>.gene_counts.txt.gz`: The counts of each gene of the catalogue
     - `<sample_id>_<db_name>_<annot_db_name>.aln_stats.txt.gz`: Alignment statistics
     - `<sample_id>_<db_name>_<annot_db_name>.gqlib.log`: The log, with the read counts
-  - `merge/<db_name>/<annot_db_name>/`
-    - `<db_name>_<annot_db_name>.<category>.<uniq|combined>_<metric>.txt.gz`: The counts of each feature of a category (rows) in all the samples (columns), for each of the metrics `raw`, `lnorm`, `scaled` and `rpkm`, including the gene counts (`gene_counts`)
+  - `merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.<category>.parquet` (`--run_profile_standardisation`): the profiles of a category (including `gene_counts`) of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
-The `total_reads` and `filtered_reads` rows of the category tables are the reads aligned to the gene catalogue and those passing the alignment filters (identity >= 97% and length >= 45), and the `category` row the reads assigned to any feature of the category. The gene count tables do not have these rows. Without `--perform_runmerging`, the files are per run.
+The `total_reads` and `filtered_reads` rows of the category profiles are the reads aligned to the gene catalogue and those passing the alignment filters (identity >= 97% and length >= 45), and the `category` row the reads assigned to any feature of the category. The gene counts do not have these rows. Without `--perform_runmerging`, the files are per run.
 
 #### What gqlib does
 
@@ -372,13 +370,11 @@ With paired-end reads, the same holds for each pair: a pair with both mates alig
   - `<db_name>/<sample>_<db_name>[_singletons].kraken2.report.txt`: the Kraken2 report of a sample (`_singletons`: of the reads left without their mate by `--pathseq_t2t`, classified on their own). Kraken2 counts a pair as one fragment.
   - `<db_name>/<sample>_<db_name>[_singletons].kraken2.classifiedreads.txt` (`--pathseq_t2t`): the assignment of each read (or pair), as written by `kraken2 --output`: classified (`C`) or unclassified (`U`), read name, taxid, length and k-mer hits
   - `<db_name>/<sample>_<db_name>[_singletons].{classified,unclassified}[_{1,2}].fastq.gz` (`--pathseq_t2t`): the reads that Kraken2 classified, and those it did not (`_1`, `_2`: the mates of the pairs)
-  - `kraken2_<db_name>.reads_clade.tsv` (`--run_profile_standardisation`): the reads assigned to each taxon or to a taxon below it, by sample, each mate counted (the pairs counted twice, the singletons once), with the unclassified reads (taxid 0) first
-  - `kraken2_<db_name>.reads_taxon.tsv`: the reads assigned to each taxon itself
-  - `kraken2_<db_name>.taxonomy.tsv`: the name, rank and lineage (taxids from the root) of each taxon of the tables
+  - `merge/kraken2_<db_name>.parquet` (`--run_profile_standardisation`): the reports of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
-`<sample>` is the sample, or `<sample>_<run_accession>` without run merging. The reports are also in the MultiQC report. The reads per million of PathSeq-T2T are not computed: with `--pathseq_t2t` they are `reads_clade` times 10^6 divided by the `raw_reads` of the [read counts](#read-counts), except that here the singletons are counted once instead of twice (see [the PathSeq-T2T page](pathseq_t2t.md#differences-from-upstream-pathseq-t2t)); the paper takes 0.1 reads per million as the background level of contamination.
+`<sample>` is the sample, or `<sample>_<run_accession>` without run merging. The reports are also in the MultiQC report. The reads per million of PathSeq-T2T are not computed: with `--pathseq_t2t` they are the reads of the clade (`fragments_clade` of the pairs times 2, plus that of the singletons) times 10^6 divided by the `raw_reads` of the [read counts](#read-counts), except that here the singletons are counted once instead of twice (see [the PathSeq-T2T page](pathseq_t2t.md#differences-from-upstream-pathseq-t2t)); the paper takes 0.1 reads per million as the background level of contamination.
 
 ### Bracken
 
@@ -390,8 +386,7 @@ With paired-end reads, the same holds for each pair: a pair with both mates alig
 - `bracken/`
   - `<db_name>/<sample>_<db_name>[_singletons].bracken.tsv`: the Bracken table of a sample (name, taxid and rank of each taxon, the fragments of Kraken2, those added, the new estimate and its fraction), with the taxa of the rank above the threshold. Bracken counts a pair as one fragment, as Kraken2. Without reads at the rank, only the header
   - `<db_name>/<sample>_<db_name>[_singletons].bracken.kraken2.report_bracken.txt`: the Kraken2 report with the estimates of Bracken (empty without reads at the rank)
-  - `bracken_<db_name>.reads.tsv` (`--run_profile_standardisation`): the reads estimated by Bracken for each taxon (taxid), by sample, each mate counted (the pairs counted twice, the singletons once). The reads that Bracken does not assign to a taxon of its rank (unclassified, not redistributed, or of taxa below its threshold) are not in the table
-  - `bracken_<db_name>.taxonomy.tsv`: the name and rank of each taxon of the table (its lineage is in the [Kraken2](#kraken2) taxonomy table)
+  - `merge/bracken_<db_name>.parquet` (`--run_profile_standardisation`): the Kraken2-style reports (`.bracken.kraken2.report_bracken.txt`) of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
@@ -407,12 +402,67 @@ With paired-end reads, the same holds for each pair: a pair with both mates alig
 - `idtaxa/`
   - `<db_name>/<sample>_<db_name>.idtaxa.profile.tsv`: the sequences assigned to each lineage in a sample
   - `<db_name>/<sample>_<db_name>.idtaxa.log`: the log, with the sequences classified and assigned
-  - `merge/<db_name>/<db_name>.lineage.tsv` (`--run_profile_standardisation`): the counts of each lineage (rows), from the domain down to the deepest rank assigned, in all the samples (columns)
-  - `merge/<db_name>/<db_name>.<rank>.tsv`: the counts of the lineages cut at a rank (e.g. `genus`), the sequences not assigned down to that rank being in the row `unassigned`, one table per rank (`--idtaxa_ranks` to choose the ranks)
+  - `merge/idtaxa_<db_name>.parquet` (`--run_profile_standardisation`): the profiles of all the samples, see [Merged profiles](#merged-profiles)
 
 </details>
 
 `<sample>` is the sample, or `<sample>_<run_accession>` without run merging.
+
+### Merged profiles
+
+With `--run_profile_standardisation`, the per-sample profiles of each profiler are merged into one [Parquet](https://parquet.apache.org/) file per database (and per annotation and category for cayman and gqlib), and so are the reads per host gene of [PathSeq-T2T](pathseq_t2t.md#output) with STAR:
+
+| File                                                                             | Per-sample files merged                                      | Columns (after `sample`)                                                                                                                      |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `motus4/merge/motus4_<db_name>.parquet`                                          | `<sample>_<db_name>.out`                                     | `mOTU`, `Taxonomy`, `count`                                                                                                                   |
+| `motus3/merge/motus3_<db_name>.parquet`                                          | `<sample>_<db_name>.out`                                     | `mOTU`, `consensus_taxonomy`, `count`                                                                                                         |
+| `cayman/merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.cazy.parquet`  | `.cazy.txt.gz`                                               | `feature`, `uniq_raw`, `uniq_rpkm` (and the `combined_` columns)                                                                              |
+| `{cayman,gqlib}/merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.gene_counts.parquet` | `.gene_counts.txt.gz`                          | `gene`, `uniq_raw`, `uniq_lnorm`, `uniq_scaled`, `uniq_rpkm` (and the `combined_` columns)                                                    |
+| `gqlib/merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.<category>.parquet` | `.<category>.txt.gz`                                     | `feature`, `uniq_raw`, `uniq_lnorm`, `uniq_scaled`, `uniq_rpkm` (and the `combined_` columns)                                                 |
+| `kraken2/merge/kraken2_<db_name>.parquet`                                        | `.kraken2.report.txt`                                        | `singletons`, `percent_fragments`, `fragments_clade`, `fragments_taxon`, [`minimizers`, `distinct_minimizers`], `rank`, `taxid`, `name`       |
+| `bracken/merge/bracken_<db_name>.parquet`                                        | `.bracken.kraken2.report_bracken.txt`                        | as Kraken2                                                                                                                                    |
+| `idtaxa/merge/idtaxa_<db_name>.parquet`                                          | `.idtaxa.profile.tsv`                                        | `lineage`, `ranks`, `count`                                                                                                                   |
+| `pathseq_t2t/grch38/grch38_gene_counts.parquet`                                  | `.ReadsPerGene.out.tab`                                      | `gene_id`, `unstranded`, `forward`, `reverse`                                                                                                 |
+
+Each file has the rows of the per-sample files as the tool wrote them, stacked, with the column `sample` first (the sample, or `<sample>_<run_accession>` without run merging), sorted by sample. Nothing is added, summed or removed:
+
+- the columns are those of the header of the profiles, or, for the files without one (the Kraken2 reports, `ReadsPerGene.out.tab`), named after the documentation of the tool. The mOTUs column named after the sample is `count`
+- the summary rows stay rows: `unassigned` (mOTUs, IDTAXA), the unclassified reads (taxid 0, Kraken2), `total_reads`, `filtered_reads`, `category` and `unannotated` (cayman, gqlib), `total_reads` (IDTAXA), and the 4 `N_*` lines of STAR
+- the rows that a tool writes with zeros are kept (mOTUs v3, STAR, which writes every gene of the index), and those it does not write are not there: a feature absent from the rows of a sample has no reads in it. A sample whose profile has no rows (e.g. an empty Kraken2 report) is not in the file
+- Kraken2 and Bracken count fragments, a pair counting as one. With `--pathseq_t2t`, a sample has the rows of its pairs (`singletons` false) and those of its reads left without their mate (`singletons` true), classified on their own: the reads of a taxon are `2 * fragments` of the pairs plus `fragments` of the singletons. The names keep the indentation of the report (2 spaces per level of the taxonomy), and the rows of each sample are in the order of the report, so that its tree can be rebuilt
+- gqlib writes the `combined_` columns (the counts including the ambiguous reads) only for the samples with ambiguous reads: they are null for the others, whose counts are those of the `uniq_` columns
+
+The files are compressed (zstd), and the row groups are sorted by sample, so that a reader that filters on the samples reads only theirs. For example, a matrix of the features by the samples (sparse, as most features are absent from most samples):
+
+```python
+import polars as pl
+import scipy.sparse
+
+table = (
+    pl.scan_parquet("kraken2/merge/kraken2_<db_name>.parquet")  # or pandas.read_parquet, or DuckDB
+    .filter(~pl.col("singletons"))
+    .select("sample", "taxid", "fragments_clade")
+    .collect()
+    # the row and column of each value: the rank of its feature and of its sample
+    .with_columns(i=pl.col("taxid").rank("dense") - 1, j=pl.col("sample").rank("dense") - 1)
+)
+features, samples = table["taxid"].unique().sort(), table["sample"].unique().sort()
+matrix = scipy.sparse.csc_matrix((table["fragments_clade"], (table["i"], table["j"])), shape=(len(features), len(samples)))
+```
+
+```r
+library(arrow)
+library(dplyr)
+library(Matrix)
+
+table <- open_dataset("gqlib/merge/<db_name>/<annot_db_name>/<db_name>_<annot_db_name>.gene_counts.parquet") |>
+    filter(sample %in% c("sample1", "sample2")) |>
+    select(sample, gene, uniq_raw) |>
+    collect()
+gene <- factor(table$gene)
+sample <- factor(table$sample)
+matrix <- sparseMatrix(i = as.integer(gene), j = as.integer(sample), x = table$uniq_raw, dimnames = list(levels(gene), levels(sample)))
+```
 
 ### Read counts
 

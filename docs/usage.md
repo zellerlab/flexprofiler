@@ -364,7 +364,7 @@ IDTAXA classifies single sequences, so at the end of the amplicon preprocessing 
 
 Single-end and long reads are classified as they are. The analysis-ready reads of the amplicon runs are those after pair handling.
 
-The profiles of the samples are merged, for each training set, into a table of the whole lineages and one table per rank (domain, phylum, ..., genus), the sequences not assigned down to a rank being in its row `unassigned`. `--idtaxa_ranks` restricts the rank tables to some ranks, e.g. `--idtaxa_ranks genus`.
+With `--run_profile_standardisation`, the profiles of the samples are merged, for each training set, into one Parquet file of the lineages assigned in each sample (see [Merged profiles](output.md#merged-profiles)). The counts at a rank (e.g. the genus) are the sums of those of the lineages cut at that rank (`ranks` gives the rank of each level of a lineage), the lineages not reaching it being unassigned at that rank.
 
 The confidence threshold of IdTaxa is set with `--idtaxa_threshold` (default 40, as in vknight; DECIPHER suggests 60 for very high, 50 for high and 40 for moderate confidence). IdTaxa classifies both strands of the short reads (`strand = 'both'`, the DECIPHER default), as they can be in either orientation, and only the top strand of the long reads, oriented as the gene by the primer trimming (by vsearch, or by cutadapt with the primers given; both strands without `--perform_amplicon_primertrimming`). The strand is changed with `ext.strand` in a custom config; the vsearch and fastp options with `ext.args`:
 

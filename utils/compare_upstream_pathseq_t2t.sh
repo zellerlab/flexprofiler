@@ -65,7 +65,7 @@ run "export PATH=/c/env/bin:\$PATH JAVA_HOME=/c/env/lib/jvm
         /decoys/$(basename "$DECOYS") /host $T2T /kraken2 /c/out_$SAMPLE 4 8"
 
 cat > "$WORK/compare.py" <<'EOF'
-import csv, glob, gzip, subprocess, sys
+import collections, csv, glob, gzip, subprocess, sys
 
 S, U, O = sys.argv[1], f"/c/out_{sys.argv[1]}", "/flex"
 
@@ -111,18 +111,22 @@ ok &= report("Not aligned to T2T-CHM13, pairs", fastq_reads(f"{U}/bams/{S}.class
 ok &= report("Not aligned to T2T-CHM13, singletons", fastq_reads(f"{U}/bams/{S}.classify.FU.fq.gz", 0), fastq_reads(f"{ready}_unpaired.fastq.gz", 0))
 print("\nAll the read sets are the same." if ok else "\nSOME READ SETS DIFFER.")
 
-# Kraken2: the reports of the same reads, then the counts of the merged tables (of the first kraken2 database)
-merged = sorted(glob.glob(f"{O}/kraken2/kraken2_*.reads_clade.tsv"))[0]
-db = merged.split("/kraken2_", 1)[1].removesuffix(".reads_clade.tsv")
-for kind, suffix in (("paired", ""), ("unpaired", "_singletons")):
+# Kraken2: the reports of the same reads, then the reads of each clade (of the first kraken2 database), each mate
+# counted: 2 * the fragments of the pairs + those of the singletons, as computed from the merged reports
+db = sorted(glob.glob(f"{O}/kraken2/merge/kraken2_*.parquet"))[0].split("/kraken2_", 1)[1].removesuffix(".parquet")
+clade = collections.Counter()
+for kind, suffix, mates in (("paired", "", 2), ("unpaired", "_singletons", 1)):
     up_report = open(f"{U}/classification_stats/{S}.{kind}.kraken.report.txt").read()
     our_report = open(f"{O}/kraken2/{db}/{S}_{db}{suffix}.kraken2.report.txt").read()
     print(f"Kraken2 report of the {kind} reads: {'same' if up_report == our_report else 'DIFFERENT'}")
+    # percent, fragments of the clade, of the taxon, rank, taxid, name
+    for line in our_report.splitlines():
+        fields = line.split("\t")
+        clade[fields[-2]] += mates * int(fields[1])
 up = {r["tax_id"]: r for r in csv.DictReader(open(f"{U}/results/{S}.kraken.txt"), delimiter="\t")}
-clade = {r["taxid"]: r for r in csv.DictReader(open(merged), delimiter="\t")}
 print("\n| Taxon | Upstream reads | flexprofiler reads |")
 print("|---|---|---|")
 for taxid, row in sorted(up.items(), key=lambda item: -int(item[1]["reads_clade"]))[:30]:
-    print(f"| {row['name']} ({taxid}) | {row['reads_clade']} | {clade[taxid][S]} |")
+    print(f"| {row['name']} ({taxid}) | {row['reads_clade']} | {clade[taxid]} |")
 EOF
 run "export PATH=/c/env/bin:\$PATH; python /c/compare.py $SAMPLE"
