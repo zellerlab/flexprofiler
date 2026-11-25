@@ -822,13 +822,17 @@ def validateRunMerging(rows) {
 }
 
 //
-// Validate the runs downloaded from the SRA (no fastq_1, run_accession their accession: the schema checks it): each
-// accession at most once, and, when their FASTQ files are published (--save_sra_fastqs) by a dataset processed in
+// Validate the runs downloaded from the SRA (no fastq_1, run_accession their accession: the schema checks it): only
+// with --download_sra, each accession at most once, and, when their FASTQ files are published (--save_sra_fastqs) by a dataset processed in
 // batches, whose task directories are deleted once done (--large_scale), a publishing mode that copies them
 //
 def validateSraDownloads(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     def downloaded = rows.findAll { _meta, _run_accession, _instrument_platform, fastq_1, _fastq_2 -> !fastq_1 }
+    if (downloaded && !params.download_sra) {
+        def listed = downloaded.take(5).collect { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> "${meta.id} ${run_accession}" }
+        error("[zellerlab/flexprofiler] ERROR: ${downloaded.size()} runs of the samplesheet have no fastq_1, e.g. ${listed.join(', ')}: give their FASTQ files, or --download_sra to download their reads from the SRA (run_accession being their accession)")
+    }
     def repeated = downloaded
         .groupBy { _meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> run_accession }
         .findAll { _run_accession, accession_rows -> accession_rows.size() > 1 }

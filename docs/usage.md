@@ -103,7 +103,7 @@ An [example samplesheet](../assets/samplesheet.csv) has been provided with the p
 
 ### Runs downloaded from the SRA
 
-A run can be given by its accession instead of its FASTQ files: with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ), whose reads the pipeline downloads before processing them as those of the other runs. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
+A run can be given by its accession instead of its FASTQ files, with `--download_sra` (off by default, set by the profile `zellerlab_large_scale`; without it a run without `fastq_1` is an error at startup): with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ), whose reads the pipeline downloads before processing them as those of the other runs. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
 
 ```csv title="samplesheet.csv"
 sample,run_accession,instrument_platform,library_strategy,fastq_1,fastq_2

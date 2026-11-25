@@ -71,8 +71,14 @@
             "type": "object",
             "fa_icon": "fas fa-cloud-download-alt",
             "description": "Options for the runs of the samplesheet given by their SRA accession, whose reads are downloaded.",
-            "help_text": "A run of the samplesheet without `fastq_1` is downloaded from the SRA, `run_accession` being its accession (SRR, ERR or DRR followed by digits): its SRA file, found with NCBI's locate API, is downloaded in parallel streams and checked against its md5, then converted to gzipped FASTQ by fasterq-dump. Whether the run is single- or paired-end is known from its reads. See [usage docs](docs/usage.md#runs-downloaded-from-the-sra).",
+            "help_text": "With --download_sra, a run of the samplesheet without `fastq_1` is downloaded from the SRA, `run_accession` being its accession (SRR, ERR or DRR followed by digits): its SRA file, found with NCBI's locate API, is downloaded in parallel streams and checked against its md5, then converted to gzipped FASTQ by fasterq-dump. Whether the run is single- or paired-end is known from its reads. See [usage docs](docs/usage.md#runs-downloaded-from-the-sra).",
             "properties": {
+                "download_sra": {
+                    "type": "boolean",
+                    "fa_icon": "fas fa-cloud-download-alt",
+                    "description": "Download from the SRA the reads of the runs of the samplesheet without fastq_1",
+                    "help_text": "Without it, a run of the samplesheet without `fastq_1` is an error at startup. Set by the profile `zellerlab_large_scale`."
+                },
                 "sra_lite": {
                     "type": "boolean",
                     "fa_icon": "fas fa-feather",
