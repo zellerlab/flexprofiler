@@ -13,13 +13,14 @@ The output has the rows of the profiles as the tool wrote them, with the column 
 Kraken2 and Bracken). Nothing is added, summed or removed: rows that the tool writes with zeros are kept, and a sample
 whose profile has no rows has no rows in the output. The columns are those of the header of the profiles, or, for the
 files without a header, named after the documentation of the tool:
-- motus4, motus3: the columns of the header, the last one (named after the sample) renamed count
+- motus4, motus3: the columns of the header, the last one (named after the sample) renamed count (integer)
 - kraken2, bracken (the Kraken2-style report of Bracken): percent_fragments, fragments_clade, fragments_taxon,
   [minimizers, distinct_minimizers], rank, taxid, name (indented by 2 spaces per level of the taxonomy). A read pair
   is one fragment
 - idtaxa: lineage, ranks, count
-- gqlib, cayman: feature (or gene), then the count columns. A column missing from some profiles (gqlib writes the
-  combined_ columns only for the samples with ambiguous reads) is null for them
+- gqlib, cayman: feature (or gene), then the count columns, as decimals with 5 digits after the point (as written by
+  the tools). A column missing from some profiles (gqlib writes the combined_ columns only for the samples with
+  ambiguous reads) is null for them
 - star (ReadsPerGene.out.tab): gene_id, unstranded, forward, reverse, the 4 summary lines (N_unmapped, ...) first
 
 The profiles are scanned lazily and streamed to the output, so that the memory used does not grow with the number of
@@ -29,11 +30,10 @@ The code is in two parts: the formats of the profilers (one class per format, re
 shared by all of them.
 """
 
+import pathlib
 import sys
 
 import polars as pl
-
-ROW_GROUP_ROWS = 1_000_000
 
 
 def scan(path, **options):
@@ -61,6 +61,8 @@ class Profiler:
     singletons = False
     # the columns that are not strings, and their types
     types = {}
+    # added to the error when values cannot be converted to their types: the options of the tool that cause it
+    invalid_values_hint = ""
 
     def scan(self, path):
         """The rows of a profile, with named columns."""
@@ -75,9 +77,18 @@ class Profiler:
 
 
 class Motus4(Profiler):
-    """A line of metadata starting with #, then the header. The last column, named after the sample, is renamed count."""
+    """A line of metadata starting with #, then the header. The last column, named after the sample, is renamed count.
 
-    types = {"count": pl.Float64}
+    The counts are integers: mOTUs rounds them when it writes counts of inserts (mOTUs v4 by default, v3 with -c, as
+    set in conf/modules.config). Relative abundances, and the NORM and base coverage modes, are written with decimals,
+    which the merge rejects."""
+
+    types = {"count": pl.Int64}
+    invalid_values_hint = (
+        "The mOTUs counts must be integers, which mOTUs writes by default (v4) or with -c (v3), with the insert count "
+        "modes: check the ext.args of MOTUS4_PROFILE and MOTUS3_PROFILE in your configuration (no relative abundances, "
+        "NORM or base coverage count modes, CAMI or BIOM formats)."
+    )
 
     def scan(self, path):
         profile = scan(path, comment_prefix="#")
@@ -139,10 +150,17 @@ class Idtaxa(Profiler):
 
 
 class Gqlib(Profiler):
-    """gqlib and cayman: the feature (or gene), then the count columns."""
+    """gqlib and cayman: the feature (or gene), then the count columns.
+
+    The counts are written with 5 decimals (raw counts are fractional too: ambiguous reads are split among their
+    genes). They are stored as decimals of the same scale, exactly as written, which compress better than floats (by
+    about a quarter): the binary fraction of a float does not end where the decimal one does. 18 digits leave 13 for
+    the integer part."""
+
+    COUNT_TYPE = pl.Decimal(18, 5)
 
     def column_type(self, column, feature_column):
-        return pl.String if column == feature_column else pl.Float64
+        return pl.String if column == feature_column else self.COUNT_TYPE
 
 
 class StarReadsPerGene(Profiler):
@@ -186,8 +204,8 @@ def read_sheet(sheet):
     return list(entries.sort("sample", "singletons").iter_rows(named=True))
 
 
-def typed_column(column, dtype, present):
-    """A column of the output, of its type."""
+def typed_column(column, dtype, present, strict=True):
+    """A column of the output, of its type (null where a value cannot be converted, if not strict)."""
     if column not in present:  # no profile has rows (e.g. all the Kraken2 reports empty)
         value = pl.lit(None)
     elif dtype in (pl.String, pl.Boolean):
@@ -195,7 +213,35 @@ def typed_column(column, dtype, present):
     else:
         # numbers can be padded with spaces (the percentages of Kraken2)
         value = pl.col(column).str.strip_chars(" ")
-    return value.cast(dtype, strict=True).alias(column)
+    return value.cast(dtype, strict=strict).alias(column)
+
+
+def invalid_values(merged, schema, present, profiler, error):
+    """The message of the error raised when values of the profiles cannot be converted to their types: the first of
+    those values, with their sample and column, and the hint of the profiler."""
+    converted = [column for column, dtype in schema.items() if dtype != pl.String and column in present]
+    invalid = {
+        column: pl.col(column).is_not_null() & typed_column(column, schema[column], present, strict=False).is_null()
+        for column in converted
+    }
+    rows = (
+        merged.filter(pl.any_horizontal(invalid.values()))
+        .select(
+            "sample",
+            pl.concat_list(
+                pl.when(is_invalid).then(pl.format("{} = '{}' (not {})", pl.lit(column), pl.col(column), pl.lit(str(schema[column]))))
+                for column, is_invalid in invalid.items()
+            )
+            .list.drop_nulls()
+            .list.join(", ")
+            .alias("values"),
+        )
+        .head(10)
+        .collect()
+    )
+    lines = [f"  {row['sample']}: {row['values']}" for row in rows.iter_rows(named=True)]
+    hint = [profiler.invalid_values_hint] if profiler.invalid_values_hint else []
+    return "\n".join(["Values of the profiles cannot be converted to their types, e.g.:", *lines, *hint, f"({error})"])
 
 
 def main(tool, sheet, output):
@@ -230,7 +276,11 @@ def main(tool, sheet, output):
     )
     present = merged.collect_schema().names()
     typed = [typed_column(column, dtype, present) for column, dtype in schema.items()]
-    merged.select(typed).sink_parquet(output, compression="zstd", row_group_size=ROW_GROUP_ROWS)
+    try:
+        merged.select(typed).sink_parquet(output)  # zstd, row groups sized by polars
+    except (pl.exceptions.InvalidOperationError, pl.exceptions.ComputeError) as error:
+        pathlib.Path(output).unlink(missing_ok=True)  # the rows written before the error
+        sys.exit(invalid_values(merged, schema, present, profiler, error))
 
 
 if __name__ == "__main__":
