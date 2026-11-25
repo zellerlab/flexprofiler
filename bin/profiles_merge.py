@@ -30,7 +30,6 @@ The code is in two parts: the formats of the profilers (one class per format, re
 shared by all of them.
 """
 
-import pathlib
 import sys
 
 import polars as pl
@@ -62,7 +61,7 @@ class Profiler:
     # the columns that are not strings, and their types
     types = {}
     # added to the error when values cannot be converted to their types: the options of the tool that cause it
-    invalid_values_hint = ""
+    conversion_hint = ""
 
     def scan(self, path):
         """The rows of a profile, with named columns."""
@@ -84,7 +83,7 @@ class Motus4(Profiler):
     which the merge rejects."""
 
     types = {"count": pl.Int64}
-    invalid_values_hint = (
+    conversion_hint = (
         "The mOTUs counts must be integers, which mOTUs writes by default (v4) or with -c (v3), with the insert count "
         "modes: check the ext.args of MOTUS4_PROFILE and MOTUS3_PROFILE in your configuration (no relative abundances, "
         "NORM or base coverage count modes, CAMI or BIOM formats)."
@@ -204,8 +203,8 @@ def read_sheet(sheet):
     return list(entries.sort("sample", "singletons").iter_rows(named=True))
 
 
-def typed_column(column, dtype, present, strict=True):
-    """A column of the output, of its type (null where a value cannot be converted, if not strict)."""
+def typed_column(column, dtype, present):
+    """A column of the output, of its type."""
     if column not in present:  # no profile has rows (e.g. all the Kraken2 reports empty)
         value = pl.lit(None)
     elif dtype in (pl.String, pl.Boolean):
@@ -213,35 +212,7 @@ def typed_column(column, dtype, present, strict=True):
     else:
         # numbers can be padded with spaces (the percentages of Kraken2)
         value = pl.col(column).str.strip_chars(" ")
-    return value.cast(dtype, strict=strict).alias(column)
-
-
-def invalid_values(merged, schema, present, profiler, error):
-    """The message of the error raised when values of the profiles cannot be converted to their types: the first of
-    those values, with their sample and column, and the hint of the profiler."""
-    converted = [column for column, dtype in schema.items() if dtype != pl.String and column in present]
-    invalid = {
-        column: pl.col(column).is_not_null() & typed_column(column, schema[column], present, strict=False).is_null()
-        for column in converted
-    }
-    rows = (
-        merged.filter(pl.any_horizontal(invalid.values()))
-        .select(
-            "sample",
-            pl.concat_list(
-                pl.when(is_invalid).then(pl.format("{} = '{}' (not {})", pl.lit(column), pl.col(column), pl.lit(str(schema[column]))))
-                for column, is_invalid in invalid.items()
-            )
-            .list.drop_nulls()
-            .list.join(", ")
-            .alias("values"),
-        )
-        .head(10)
-        .collect()
-    )
-    lines = [f"  {row['sample']}: {row['values']}" for row in rows.iter_rows(named=True)]
-    hint = [profiler.invalid_values_hint] if profiler.invalid_values_hint else []
-    return "\n".join(["Values of the profiles cannot be converted to their types, e.g.:", *lines, *hint, f"({error})"])
+    return value.cast(dtype, strict=True).alias(column)
 
 
 def main(tool, sheet, output):
@@ -279,8 +250,9 @@ def main(tool, sheet, output):
     try:
         merged.select(typed).sink_parquet(output)  # zstd, row groups sized by polars
     except (pl.exceptions.InvalidOperationError, pl.exceptions.ComputeError) as error:
-        pathlib.Path(output).unlink(missing_ok=True)  # the rows written before the error
-        sys.exit(invalid_values(merged, schema, present, profiler, error))
+        if profiler.conversion_hint:
+            error.add_note(profiler.conversion_hint)
+        raise
 
 
 if __name__ == "__main__":
