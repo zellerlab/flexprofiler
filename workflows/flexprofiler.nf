@@ -20,6 +20,7 @@ include { SHORTREAD_PREPROCESSING       } from '../subworkflows/local/shortread_
 include { LONGREAD_PREPROCESSING        } from '../subworkflows/local/longread_preprocessing'
 include { WGS_PREPROCESSING             } from '../subworkflows/local/wgs_preprocessing'
 include { AMPLICON_PREPROCESSING        } from '../subworkflows/local/amplicon_preprocessing'
+include { SRA_DOWNLOAD                  } from '../subworkflows/local/sra_download'
 include { RUN_MERGING                   } from '../subworkflows/local/run_merging'
 include { PATHSEQ_T2T                   } from '../subworkflows/local/pathseq_t2t'
 include { PROFILING                     } from '../subworkflows/local/profiling'
@@ -80,9 +81,12 @@ workflow FLEXPROFILER {
     ch_pathseq_host_dir = params.pathseq_t2t ? file(params.pathseq_host_dir, checkIfExists: true) : []
     ch_pathseq_decoys_bed = params.pathseq_t2t && params.pathseq_decoys_bed ? file(params.pathseq_decoys_bed, checkIfExists: true) : []
 
+    // the reads of the runs given by their SRA accession (no fastq_1) are downloaded first; the other rows pass
+    SRA_DOWNLOAD(samplesheet)
+
     // Separate channels for paired-end and single-end short-read FASTQ, and PacBio FASTQ (the samplesheet is validated in
     // PIPELINE_INITIALISATION: only ILLUMINA, and PACBIO_SMRT single-end AMPLICON runs)
-    ch_input = samplesheet
+    ch_input = SRA_DOWNLOAD.out.samplesheet
         .map { meta, run_accession, instrument_platform, fastq_1, fastq_2 ->
             meta.run_accession = run_accession
             meta.instrument_platform = instrument_platform
@@ -340,6 +344,7 @@ workflow FLEXPROFILER {
     multiqc_report = MULTIQC_REPORTING.out.report // channel: /path/to/multiqc_report.html
     // the files to publish of all the stages, for the output block of main.nf: [ file, target ] (publishFiles)
     published      = ch_databases_published.mix(
+        SRA_DOWNLOAD.out.published,
         ch_repair_published,
         SHORTREAD_PREPROCESSING.out.published,
         LONGREAD_PREPROCESSING.out.published,

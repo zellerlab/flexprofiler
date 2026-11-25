@@ -16,7 +16,7 @@
             "run_accession": {
                 "type": ["string", "integer"],
                 "pattern": "^[^\\s]+$",
-                "errorMessage": "Run accession must be provided and cannot contain spaces."
+                "errorMessage": "Run accession must be provided and cannot contain spaces. Without fastq_1, it must be an SRA run accession (SRR, ERR or DRR followed by digits), whose reads are downloaded."
             },
             "instrument_platform": {
                 "type": "string",
@@ -35,14 +35,14 @@
                 "exists": true,
                 "format": "file-path",
                 "pattern": "^\\S+\\.f(ast)?q\\.gz$",
-                "errorMessage": "Gzipped FastQ file for reads 1 must be provided, cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'"
+                "errorMessage": "Gzipped FastQ file for reads 1 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. It can be left empty to download the reads of the run from the SRA, run_accession being then its accession (SRR, ERR or DRR followed by digits)."
             },
             "fastq_2": {
                 "type": "string",
                 "exists": true,
                 "format": "file-path",
                 "pattern": "^\\S+\\.f(ast)?q\\.gz$",
-                "errorMessage": "Gzipped FastQ file for reads 2 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. If not applicable, leave it empty."
+                "errorMessage": "Gzipped FastQ file for reads 2 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. If not applicable (single-end reads, or reads downloaded from the SRA), leave it empty."
             },
             "processing_batch": {
                 "type": ["string", "integer"],
@@ -50,7 +50,20 @@
                 "errorMessage": "Processing batch cannot contain spaces. It is optional: it names the batch of the run, processed alone with --processing_batch."
             }
         },
-        "required": ["sample", "run_accession", "instrument_platform", "fastq_1"]
+        "required": ["sample", "run_accession", "instrument_platform"],
+        "dependentRequired": { "fastq_2": ["fastq_1"] },
+        "anyOf": [
+            { "required": ["fastq_1"] },
+            {
+                "properties": {
+                    "run_accession": {
+                        "type": "string",
+                        "pattern": "^[SED]RR[0-9]+$",
+                        "errorMessage": "Without fastq_1, run_accession must be an SRA run accession (SRR, ERR or DRR followed by digits), whose reads are downloaded."
+                    }
+                }
+            }
+        ]
     },
     "allOf": [
         { "uniqueEntries": ["fastq_1"] },

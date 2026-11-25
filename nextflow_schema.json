@@ -66,6 +66,44 @@
                 }
             }
         },
+        "sra_download_options": {
+            "title": "SRA download options",
+            "type": "object",
+            "fa_icon": "fas fa-cloud-download-alt",
+            "description": "Options for the runs of the samplesheet given by their SRA accession, whose reads are downloaded.",
+            "help_text": "A run of the samplesheet without `fastq_1` is downloaded from the SRA, `run_accession` being its accession (SRR, ERR or DRR followed by digits): its SRA file, found with NCBI's locate API, is downloaded in parallel streams and checked against its md5, then converted to gzipped FASTQ by fasterq-dump. Whether the run is single- or paired-end is known from its reads. See [usage docs](docs/usage.md#runs-downloaded-from-the-sra).",
+            "properties": {
+                "sra_lite": {
+                    "type": "boolean",
+                    "fa_icon": "fas fa-feather",
+                    "description": "Download the SRA lite files (without the base qualities) instead of the full SRA files",
+                    "help_text": "The SRA lite file of a run, from NCBI's own server, is about a third to two thirds of the size of the full one (from the AWS Open Data bucket of the SRA), so faster to download and convert, but has no base qualities: every base of a read is given Q30 (Q3 if the read did not pass the filter of the instrument). The quality filtering and trimming of the reads (e.g. by fastp) then do nothing, and the QC reports of these reads are not meaningful."
+                },
+                "sra_download_streams": {
+                    "type": "integer",
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 16,
+                    "fa_icon": "fas fa-stream",
+                    "description": "Number of parallel connections in which each SRA file is downloaded (at most 16)",
+                    "help_text": "The connections of aria2c to the server of the file (at most 16, the limit of aria2c per server), each downloading its own pieces of the file, resumed and retried when it breaks or stalls. One connection gets about 20-30 MB/s from NCBI and AWS; in the tests on SHARK and ALICE the speed grew with the connections up to 8-16 (200-360 MB/s; ALICE got up to 290-430 MB/s with 32, which aria2c cannot open: more runs in parallel instead). The connections open at a time are this times --sra_download_max_parallel."
+                },
+                "sra_download_max_parallel": {
+                    "type": "integer",
+                    "default": 4,
+                    "minimum": 1,
+                    "fa_icon": "fas fa-layer-group",
+                    "description": "Maximum number of runs downloaded at the same time",
+                    "help_text": "The maxForks of the download task (SRATOOLS_FETCH): the runs beyond it wait for a download to end. The conversion to FASTQ (SRATOOLS_FASTERQDUMP) is not limited by it."
+                },
+                "save_sra_fastqs": {
+                    "type": "boolean",
+                    "fa_icon": "fas fa-save",
+                    "description": "Save the FASTQ files of the runs downloaded from the SRA",
+                    "help_text": "The reads of each downloaded run, as fasterq-dump wrote them, are saved under `sra_download/<sample>/`, with the log of fasterq-dump and a samplesheet of the downloaded runs of the sample pointing to the saved files, to run the pipeline again on them without downloading. With --large_scale it needs a --publish_dir_mode that copies the files (not symlink or rellink), as the task directories of the batches done are deleted."
+                }
+            }
+        },
         "preprocessing_general_qc_options": {
             "title": "Preprocessing general QC options",
             "type": "object",
@@ -668,6 +706,9 @@
     "allOf": [
         {
             "$ref": "#/$defs/input_output_options"
+        },
+        {
+            "$ref": "#/$defs/sra_download_options"
         },
         {
             "$ref": "#/$defs/preprocessing_general_qc_options"

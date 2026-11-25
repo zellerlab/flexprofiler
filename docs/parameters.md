@@ -16,6 +16,17 @@ Define where the pipeline should find input data and save output data.
 | `email` | Email address for completion summary. <details><summary>Help</summary><small>Set this parameter to your e-mail address to get a summary e-mail with details of the run sent to you when the workflow exits. If set in your user config file (`~/.nextflow/config`) then you don't need to specify this on the command line for every run.</small></details>| `string` |  |  |  |
 | `multiqc_title` | MultiQC report title. Printed as page header, used for filename if not otherwise specified. | `string` |  |  |  |
 
+## SRA download options
+
+Options for the runs of the samplesheet given by their SRA accession, whose reads are downloaded.
+
+| Parameter | Description | Type | Default | Required | Hidden |
+|-----------|-----------|-----------|-----------|-----------|-----------|
+| `sra_lite` | Download the SRA lite files (without the base qualities) instead of the full SRA files <details><summary>Help</summary><small>The SRA lite file of a run, from NCBI's own server, is about a third to two thirds of the size of the full one (from the AWS Open Data bucket of the SRA), so faster to download and convert, but has no base qualities: every base of a read is given Q30 (Q3 if the read did not pass the filter of the instrument). The quality filtering and trimming of the reads (e.g. by fastp) then do nothing, and the QC reports of these reads are not meaningful.</small></details>| `boolean` |  |  |  |
+| `sra_download_streams` | Number of parallel connections in which each SRA file is downloaded (at most 16) <details><summary>Help</summary><small>The connections of aria2c to the server of the file (at most 16, the limit of aria2c per server), each downloading its own pieces of the file, resumed and retried when it breaks or stalls. One connection gets about 20-30 MB/s from NCBI and AWS; in the tests on SHARK and ALICE the speed grew with the connections up to 8-16 (200-360 MB/s; ALICE got up to 290-430 MB/s with 32, which aria2c cannot open: more runs in parallel instead). The connections open at a time are this times --sra_download_max_parallel.</small></details>| `integer` | 8 |  |  |
+| `sra_download_max_parallel` | Maximum number of runs downloaded at the same time <details><summary>Help</summary><small>The maxForks of the download task (SRATOOLS_FETCH): the runs beyond it wait for a download to end. The conversion to FASTQ (SRATOOLS_FASTERQDUMP) is not limited by it.</small></details>| `integer` | 4 |  |  |
+| `save_sra_fastqs` | Save the FASTQ files of the runs downloaded from the SRA <details><summary>Help</summary><small>The reads of each downloaded run, as fasterq-dump wrote them, are saved under `sra_download/<sample>/`, with the log of fasterq-dump and a samplesheet of the downloaded runs of the sample pointing to the saved files, to run the pipeline again on them without downloading. With --large_scale it needs a --publish_dir_mode that copies the files (not symlink or rellink), as the task directories of the batches done are deleted.</small></details>| `boolean` |  |  |  |
+
 ## Preprocessing general QC options
 
 Common options across both long and short read preprocessing QC steps

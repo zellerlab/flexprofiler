@@ -58,6 +58,10 @@ params {
     validate_params:                 Boolean
     databases:                       String?
     save_untarred_databases:         Boolean
+    sra_lite:                        Boolean
+    sra_download_streams:            Integer
+    sra_download_max_parallel:       Integer
+    save_sra_fastqs:                 Boolean
     perform_repair_pe_order:         Boolean
     skip_preprocessing_qc:           Boolean
     skip_postprocessing_qc:          Boolean

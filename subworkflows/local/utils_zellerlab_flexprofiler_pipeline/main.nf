@@ -101,6 +101,7 @@ workflow PIPELINE_INITIALISATION {
     // in the meta map (which would change the hash of every task, and so what -resume reuses)
     def samplesheet_rows = selectProcessingBatch(samplesheetToList(input, "assets/schema_input.json"), processing_batch)
     validatePacbio(samplesheet_rows)
+    validateSraDownloads(samplesheet_rows)
     if (params.perform_runmerging) {
         validateRunMerging(samplesheet_rows)
     }
@@ -795,20 +796,21 @@ def runGit(args) {
 def validateRunMerging(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     // With pair merging, paired-end reads become single-end before run merging, so endedness can differ: with
-    // --shortread_qc_mergepairs, and for amplicon reads unless --amplicon_pair_handling is none
+    // --shortread_qc_mergepairs, and for amplicon reads unless --amplicon_pair_handling is none. The endedness of the
+    // runs downloaded from the SRA (no fastq_1) is known only once they are downloaded: it is left out here, and
+    // SRA_DOWNLOAD checks all the runs again with their downloaded reads
     def pairs_merged = params.perform_shortread_qc && params.shortread_qc_mergepairs
     // the WGS and AMPLICON runs of a sample are merged separately
     rows.groupBy { row -> [row[0].id, row[0].library_strategy] }.each { sample_strategy, sample_rows ->
         def (sample, strategy) = sample_strategy
         def check_endedness = !pairs_merged && (strategy != 'AMPLICON' || params.amplicon_pair_handling == 'none')
-        def datatypes = sample_rows.collect { row ->
-            def datatype = [row[2]]
-            if (check_endedness) {
-                datatype << (row[4] ? 'paired-end' : 'single-end')
-            }
-            datatype
+        def datatypes = sample_rows.collect { _meta, _run_accession, instrument_platform, fastq_1, fastq_2 ->
+            [platform: instrument_platform, endedness: !check_endedness || !fastq_1 ? null : fastq_2 ? 'paired-end' : 'single-end']
         }.unique()
-        if (datatypes.size() > 1) {
+        def platforms = datatypes.collect { datatype -> datatype.platform }.unique()
+        def endednesses = datatypes.collect { datatype -> datatype.endedness }.findAll { endedness -> endedness }.unique()
+        if (platforms.size() > 1 || endednesses.size() > 1) {
+            datatypes = datatypes.collect { datatype -> [datatype.platform, datatype.endedness].findAll { value -> value } }.unique()
             error(
                 "Please check input samplesheet -> with --perform_runmerging, all runs of a sample must have the same " +
                 "instrument platform and, unless pairs are merged (--shortread_qc_mergepairs, or for AMPLICON runs --amplicon_pair_handling), " +
@@ -816,6 +818,28 @@ def validateRunMerging(rows) {
                 "Sample '${sample}' (${strategy}) has: ${datatypes.collect { datatype -> datatype.join(' ') }.join('; ')}"
             )
         }
+    }
+}
+
+//
+// Validate the runs downloaded from the SRA (no fastq_1, run_accession their accession: the schema checks it): each
+// accession at most once, and, when their FASTQ files are published (--save_sra_fastqs) by a dataset processed in
+// batches, whose task directories are deleted once done (--large_scale), a publishing mode that copies them
+//
+def validateSraDownloads(rows) {
+    // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
+    def downloaded = rows.findAll { _meta, _run_accession, _instrument_platform, fastq_1, _fastq_2 -> !fastq_1 }
+    def repeated = downloaded
+        .groupBy { _meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> run_accession }
+        .findAll { _run_accession, accession_rows -> accession_rows.size() > 1 }
+    if (repeated) {
+        def listed = repeated.collect { run_accession, accession_rows ->
+            "${run_accession} (samples ${accession_rows.collect { meta, _run_accession, _instrument_platform, _fastq_1, _fastq_2 -> meta.id }.join(', ')})"
+        }
+        error("[zellerlab/flexprofiler] ERROR: the reads of these runs would be downloaded from the SRA more than once, please give each accession only once in the samplesheet: ${listed.join('; ')}")
+    }
+    if (downloaded && params.save_sra_fastqs && params.large_scale && params.publish_dir_mode in ['symlink', 'rellink']) {
+        error("[zellerlab/flexprofiler] ERROR: --save_sra_fastqs with --large_scale needs a --publish_dir_mode that copies the files ('copy', the default, 'move' or 'link'): the task directories of the batches done are deleted, which would leave the ${params.publish_dir_mode}s to the downloaded reads broken")
     }
 }
 

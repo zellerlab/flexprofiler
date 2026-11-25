@@ -92,14 +92,55 @@ This will allow classification optimisation for each data type, and make MultiQC
 | Column                | Description                                                                                                                                                                             |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sample`              | Unique sample name [required].                                                                                                                                                          |
-| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required].                                               |
+| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required]. Without `fastq_1`, the SRA accession of the run (SRR, ERR or DRR followed by digits), whose reads are downloaded (see [Runs downloaded from the SRA](#runs-downloaded-from-the-sra)). |
 | `instrument_platform` | Sequencing platform reads generated on, from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=instrument_platform): `ILLUMINA`, or `PACBIO_SMRT` for `AMPLICON` runs only [required]. |
 | `library_strategy`    | `WGS` (shotgun metagenomics) or `AMPLICON` (e.g. 16S), from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=library_strategy). Defaults to `WGS` when empty or when the column is missing [optional]. |
-| `fastq_1`             | Path or URL to sequencing reads or for Illumina R1 sequencing reads in FASTQ format. Must be gzipped [required].                                                                       |
+| `fastq_1`             | Path or URL to sequencing reads or for Illumina R1 sequencing reads in FASTQ format. Must be gzipped [required, unless the reads are downloaded from the SRA: then left empty].         |
 | `fastq_2`             | Path or URL to Illumina R2 sequencing reads in FASTQ format. Must be gzipped. Can be left empty if single end data.                                                                     |
 | `processing_batch`    | The batch of the run, for large datasets processed one batch at a time with `--large_scale` (see [Large datasets](zellerlab.md#large-datasets-processed-in-batches)), or a batch processed alone with `--processing_batch <batch>`. All the runs of a sample must be in the same batch. Ignored otherwise [optional]. |
 
 An [example samplesheet](../assets/samplesheet.csv) has been provided with the pipeline.
+
+### Runs downloaded from the SRA
+
+A run can be given by its accession instead of its FASTQ files: with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ), whose reads the pipeline downloads before processing them as those of the other runs. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
+
+```csv title="samplesheet.csv"
+sample,run_accession,instrument_platform,library_strategy,fastq_1,fastq_2
+2612,SRR1553607,ILLUMINA,WGS,,
+2612,lane1,ILLUMINA,WGS,2612_lane1_R1.fq.gz,2612_lane1_R2.fq.gz
+2613,ERR5766181,ILLUMINA,WGS,,
+```
+
+`instrument_platform` (and `library_strategy`, unless WGS) must still be given: they are not looked up. Whether a run is single- or paired-end is known from its downloaded reads. Each accession can be given only once.
+
+Each run is downloaded as its SRA file, found with NCBI's locate API, the service of `prefetch`:
+
+- by default the full SRA file, from the AWS Open Data bucket of the SRA, with the original base qualities
+- with `--sra_lite`, the SRA lite file, from NCBI's own server: a third to two thirds of the size, so faster to download and convert, but without the base qualities (every base of a read gets Q30, or Q3 if the read did not pass the filter of the instrument). Quality filtering and trimming then do nothing, and the QC reports of these reads are not meaningful
+
+The file is downloaded by aria2c in `--sra_download_streams` parallel connections (default 8, at most 16, the limit of aria2c per server; 16 in `zellerlab_shark` and `zellerlab_alice`, the fastest that aria2c can open in tests from their compute nodes), resumed and retried when they break or stall, and checked against the size and md5 given by NCBI. At most `--sra_download_max_parallel` runs (default 4) are downloaded at a time, so that the connections open at a time are at most the streams times this. The SRA file is then converted to gzipped FASTQ with `fasterq-dump --split-3 --skip-technical`: the reads of a paired-end run left without their mate are dropped (their number is in the log of fasterq-dump). The compute nodes need access to the internet.
+
+The downloaded reads are kept only in the work directory, unless `--save_sra_fastqs` is given: then they are saved under `sra_download/<sample>/` (see [output docs](output.md#sra-download)), with a `samplesheet.csv` of the downloaded runs of the sample pointing to them, to run the pipeline again on the saved reads without downloading them. The samplesheets of all the samples can be joined with
+
+```bash
+awk 'FNR > 1 || NR == 1' <outdir>/sra_download/*/samplesheet.csv > samplesheet.csv
+```
+
+With `--large_scale`, the runs of each batch are downloaded by the run that processes it, and their files are deleted with the task directories of the batch once it is done; `--save_sra_fastqs` then needs a `--publish_dir_mode` that copies the files (`copy`, the default, `move` or `link`).
+
+The options of the two steps can be changed with `ext.args` in a custom config, e.g. the tries of aria2c (20 by default) and the options of fasterq-dump:
+
+```groovy
+process {
+    withName: SRATOOLS_FETCH {
+        ext.args = { "--streams ${params.sra_download_streams} --retries 50" }
+    }
+    withName: SRATOOLS_FASTERQDUMP {
+        ext.args = '--skip-technical --min-read-len 50'
+    }
+}
+```
 
 ### Full database sheet
 
