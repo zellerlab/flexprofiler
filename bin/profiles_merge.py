@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge the per-sample profiles of a profiler into one Parquet file, the rows of the samples stacked.
 
-usage: profiles_merge.py <tool> <sheet.tsv> <output.parquet>
+usage: profiles_merge.py <tool> <sheet.tsv> <output.parquet> <summary.json>
 
 <tool> is one of: motus4, motus3, kraken2, bracken, idtaxa, gqlib, cayman, star.
 
@@ -23,6 +23,10 @@ files without a header, named after the documentation of the tool:
   ambiguous reads) is null for them
 - star (ReadsPerGene.out.tab): gene_id, unstranded, forward, reverse, the 4 summary lines (N_unmapped, ...) first
 
+<summary.json> has the number of samples (total_samples), the number of samples with empty profiles
+(samples_with_empty_profiles: no rows, or a header only, e.g. no feature detected; they have no rows in the output) and
+their names (empty_profile_samples). For Kraken2 and Bracken, the same for the singletons profiles, under singletons.
+
 The profiles are scanned lazily and streamed to the output, so that the memory used does not grow with the number of
 samples. The rows are sorted by sample (singletons last), then as in the profile.
 
@@ -30,6 +34,7 @@ The code is in two parts: the formats of the profilers (one class per format, re
 shared by all of them.
 """
 
+import json
 import sys
 
 import polars as pl
@@ -215,7 +220,29 @@ def typed_column(column, dtype, present):
     return value.cast(dtype, strict=True).alias(column)
 
 
-def main(tool, sheet, output):
+def write_summary(entries, output, singletons, summary):
+    """The number of samples, and the samples with empty profiles (no rows in the output, read back from its sample
+    columns), as JSON. The singletons profiles of Kraken2 and Bracken are counted apart."""
+    keys = ["sample", "singletons"] if singletons else ["sample"]
+    with_rows = set(pl.scan_parquet(output).select(keys).unique().collect().iter_rows())
+
+    def counts(selected):
+        empty = [entry["sample"] for entry in selected if tuple(entry[key] for key in keys) not in with_rows]
+        return {
+            "total_samples": len(selected),
+            "samples_with_empty_profiles": len(empty),
+            "empty_profile_samples": empty,
+        }
+
+    result = counts([entry for entry in entries if not entry["singletons"]])
+    if singletons:
+        result["singletons"] = counts([entry for entry in entries if entry["singletons"]])
+    with open(summary, "w") as handle:
+        json.dump(result, handle, indent=2)
+        handle.write("\n")
+
+
+def main(tool, sheet, output, summary):
     if tool not in PROFILERS:
         sys.exit(f"unknown tool {tool}, expected one of {', '.join(PROFILERS)}")
     profiler = PROFILERS[tool]
@@ -253,10 +280,11 @@ def main(tool, sheet, output):
         if profiler.conversion_hint:
             error.add_note(profiler.conversion_hint)
         raise
+    write_summary(entries, output, profiler.singletons, summary)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         sys.exit(__doc__)
-    _script, tool, sheet, output = sys.argv
-    main(tool, sheet, output)
+    _script, tool, sheet, output, summary = sys.argv
+    main(tool, sheet, output, summary)

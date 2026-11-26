@@ -58,7 +58,11 @@ workflow STANDARDISATION_PROFILES {
 
     PROFILES_MERGE(ch_input_for_merge)
 
-    ch_published = publishFiles(PROFILES_MERGE.out.parquet, { meta -> meta.directory }, '*.parquet')
+    ch_published = publishFiles(
+        PROFILES_MERGE.out.parquet.mix(PROFILES_MERGE.out.summary),
+        { meta -> meta.directory },
+        '*.{parquet,summary.json}',
+    )
 
     emit:
     mqc       = ch_multiqc_files

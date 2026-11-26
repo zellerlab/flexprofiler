@@ -1,5 +1,5 @@
 // Merge the per-sample profiles of a profiler (meta.tool) into one Parquet file, the rows of the samples stacked as the
-// tool wrote them, with a sample column (bin/profiles_merge.py)
+// tool wrote them, with a sample column, and a summary of the samples with empty profiles (bin/profiles_merge.py)
 process PROFILES_MERGE {
     tag "$meta.id"
     label 'process_single'
@@ -17,18 +17,21 @@ process PROFILES_MERGE {
 
     output:
     tuple val(meta), path("*.parquet"), emit: parquet
+    // the number of samples, and the names of those with empty profiles (no rows in the Parquet file)
+    tuple val(meta), path("*.summary.json"), emit: summary
     tuple val("${task.process}"), val('polars'), eval('python -c "import polars; print(polars.__version__)"'), emit: versions_polars, topic: versions
     tuple val("${task.process}"), val('pyarrow'), eval('python -c "import pyarrow; print(pyarrow.__version__)"'), emit: versions_pyarrow, topic: versions
 
     script:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
-    POLARS_MAX_THREADS=${task.cpus} profiles_merge.py ${meta.tool} ${sheet} ${prefix}.parquet
+    POLARS_MAX_THREADS=${task.cpus} profiles_merge.py ${meta.tool} ${sheet} ${prefix}.parquet ${prefix}.summary.json
     """
 
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
     touch ${prefix}.parquet
+    touch ${prefix}.summary.json
     """
 }

@@ -450,6 +450,16 @@ Each file has the rows of the per-sample files as the tool wrote them, stacked, 
 - gqlib writes the `combined_` columns (the counts including the ambiguous reads) only for the samples with ambiguous reads: they are null for the others, whose counts are those of the `uniq_` columns
 - the counts are integers (mOTUs `count`, Kraken2 and Bracken fragments, IDTAXA, STAR), except those of cayman and gqlib, which are fractional (the ambiguous reads are split among their genes, the others are normalised) and are stored as decimals with 5 digits after the point (`decimal(18, 5)`), exactly as the tools write them: they compress better than floats. polars and R arrow read them as decimals and as doubles. pandas reads them as Python `Decimal` objects, which are slow: cast them to floats on reading (`pl.scan_parquet(...).with_columns(pl.selectors.decimal().cast(pl.Float64))`, or `.astype(float)`). The mOTUs counts are integers with the options of the pipeline (counts of inserts, rounded by mOTUs): with `ext.args` asking mOTUs for relative abundances (or the `NORM` or base coverage count modes, or another format), the merge fails, with the values that are not integers and the options to check
 
+Next to each Parquet file, `<name>.summary.json` has the number of samples merged (`total_samples`), the number of samples with empty profiles (`samples_with_empty_profiles`: no rows, e.g. no read classified, so they have no rows in the Parquet file) and their names (`empty_profile_samples`). For Kraken2 and Bracken, the same for the singletons profiles is under `singletons`:
+
+```json
+{
+  "total_samples": 120,
+  "samples_with_empty_profiles": 2,
+  "empty_profile_samples": ["sample_17", "sample_93"]
+}
+```
+
 The files are compressed (zstd), and the row groups are sorted by sample, so that a reader that filters on the samples reads only theirs. For example, a matrix of the features by the samples (sparse, as most features are absent from most samples):
 
 ```python
