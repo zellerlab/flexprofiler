@@ -22,8 +22,8 @@ workflow RUN_MERGING {
             }
             // with the number of runs of each sample known, a sample is emitted as soon as its last run is
             // preprocessed, not when all the samples are (which would hold every sample's profiling until every
-            // run is preprocessed). remainder: a sample with a run missing (failed and ignored) is still
-            // emitted, with the runs it has, when the channel closes
+            // run is preprocessed). remainder: a sample with a run missing is emitted when the channel closes, and
+            // is an error below, rather than merged from part of its runs silently
             .groupTuple(remainder: true)
             // groupTuple collects the runs in the order in which they finish, so they
             // are sorted to concatenate them always in the same order (the result of
@@ -33,6 +33,9 @@ workflow RUN_MERGING {
             // that the meta given to the tasks (and their hashes) is as before
             .map { key, run_accessions, run_reads ->
                 def meta = key.getGroupTarget()
+                if (run_accessions.size() != key.getGroupSize()) {
+                    error("[zellerlab/flexprofiler] ERROR: run merging: sample ${meta.id} (${meta.library_strategy}) has ${key.getGroupSize()} runs in the samplesheet, but only ${run_accessions.size()} were preprocessed: ${run_accessions.sort().join(', ')}")
+                }
                 def run_accession = run_accessions.size() > 1 ? "merged_${meta.library_strategy}" : run_accessions[0]
                 [meta + [run_accession: run_accession], [run_accessions, run_reads].transpose().sort { run_reads_pair -> run_reads_pair[0].toString() }.collect { run_reads_pair -> run_reads_pair[1] }.flatten()]
             }

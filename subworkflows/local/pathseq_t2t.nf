@@ -38,8 +38,9 @@ workflow PATHSEQ_T2T {
     main:
     ch_multiqc_files = channel.empty()
 
-    // without --pathseq_t2t the reads are passed through unchanged
+    // without --pathseq_t2t the reads are passed through unchanged, each sample with reads and without singletons
     ch_reads_filtered = reads
+    ch_units = reads.map { meta, _reads -> [meta, true, false] }
     ch_singletons = channel.empty()
     ch_read_count_logs = channel.empty()
     ch_gene_counts = channel.empty()
@@ -107,30 +108,39 @@ workflow PATHSEQ_T2T {
             HOST FILTERING
         */
 
-        // the reads aligned to the decoy contigs are given only if there are any
+        // the reads aligned to the decoy contigs are given only if there are any ([] if none). The optional outputs of
+        // the filters are lists, empty when no read is left, so that every sample is emitted as soon as its task ends
+        // (a join with remainder would hold the samples without them until the end of the channel; failOnMismatch: a
+        // sample missing from one of them is an error, rather than dropped silently); a single file is given as before,
+        // not as a list of one, so that the tasks are those of the earlier runs for -resume
         ch_reads_for_qcfilter = PATHSEQT2T_PREFILTER.out.unaligned
-            .join(PATHSEQT2T_PREFILTER.out.decoys, remainder: true)
-            .map { meta, unaligned, decoys -> [meta, unaligned, decoys ?: []] }
+            .join(PATHSEQT2T_PREFILTER.out.decoys, failOnMismatch: true)
+            .map { meta, unaligned, decoys -> [meta, unaligned, unwrapSingleFile(decoys)] }
 
         PATHSEQT2T_QCFILTER(ch_reads_for_qcfilter, host_dir)
 
         // PathSeqFilterSpark writes no paired or unpaired reads if none is left: the metrics are always written
         ch_reads_for_t2tfilter = PATHSEQT2T_QCFILTER.out.metrics
-            .join(PATHSEQT2T_QCFILTER.out.paired, remainder: true)
-            .join(PATHSEQT2T_QCFILTER.out.unpaired, remainder: true)
-            .map { meta, _metrics, paired, unpaired -> [meta, paired ?: [], unpaired ?: []] }
+            .join(PATHSEQT2T_QCFILTER.out.paired, failOnMismatch: true)
+            .join(PATHSEQT2T_QCFILTER.out.unpaired, failOnMismatch: true)
+            .map { meta, _metrics, paired, unpaired -> [meta, unwrapSingleFile(paired), unwrapSingleFile(unpaired)] }
 
         PATHSEQT2T_T2TFILTER(ch_reads_for_t2tfilter, ch_t2t_index)
 
         // paired-end reads: the pairs, the reads left without their mate (singletons) being kept apart for the profilers
-        // that can use them; single-end reads: all the reads are unpaired
+        // that can use them; single-end reads: all the reads are unpaired. The pairs are [] for the single-end reads, and
+        // for the paired-end ones without a pair left: such a sample has only its singletons
         ch_unpaired = PATHSEQT2T_T2TFILTER.out.unpaired.branch { meta, _fastq ->
             single_end: meta.single_end
             singletons: true
         }
         ch_reads_filtered = PATHSEQT2T_T2TFILTER.out.paired
+            .filter { _meta, fastqs -> fastqs }
             .mix(ch_unpaired.single_end)
             .map { meta, fastqs -> [meta, [fastqs].flatten()] }
+        // per sample, whether it has reads (pairs, or single-end reads) and singletons for the profilers
+        ch_units = PATHSEQT2T_T2TFILTER.out.paired
+            .map { meta, fastqs -> [meta, meta.single_end || !fastqs.isEmpty(), !meta.single_end] }
 
         // the reads after each step, for the read counts: the primary reads given to the filtering (flagstat), the reads
         // after each filter of PathSeqFilterSpark (the metrics of the reads not aligned to the host and of those aligned to
@@ -167,8 +177,20 @@ workflow PATHSEQ_T2T {
     emit:
     reads           = ch_reads_filtered     // channel: [ val(meta), [ reads ] ], the pairs, or the single-end reads
     singletons      = ch_singletons         // channel: [ val(meta), fastq ], paired-end reads left without their mate
+    units           = ch_units              // channel: [ val(meta), has_reads, has_singletons ], per sample: whether reads and singletons are given to the profilers
     read_count_logs = ch_read_count_logs    // channel: [ val(meta), log ], with the tool in meta.tool
     gene_counts     = ch_gene_counts        // channel: [ val(meta), ReadsPerGene.out.tab ], with STAR (meta.tool star, meta.db_name grch38)
     mqc             = ch_multiqc_files
     published       = ch_published          // channel: [ file, target ], the files to publish (publishFiles)
+}
+
+/**
+* A list of files of an output that may have none (arity '0..*'): its single file as itself, else the list ([] if none),
+* as the optional output that it replaces gave them.
+*
+* @param files The list of files
+* @return The single file, or the list
+*/
+def unwrapSingleFile(files) {
+    return files instanceof List && files.size() == 1 ? files[0] : files
 }

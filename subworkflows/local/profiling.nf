@@ -362,7 +362,8 @@ def combineReadsWithDatabases(ch_reads, ch_databases) {
 /**
 * Add to the reads of each sample its reads left without their mate, if any. Which samples have reads and singletons is
 * known from ch_units, so that each sample is emitted as soon as its reads and singletons are there: a join with
-* remainder would hold the samples with only one of the two until the end of the channels.
+* remainder would hold the samples with only one of the two until the end of the channels. The joins are of channels
+* with the same samples (failOnMismatch: a sample missing from one of them is an error, rather than dropped silently).
 *
 * @param ch_reads A channel of [ meta, [ reads ] ]
 * @param ch_singletons A channel of [ meta, fastq ], with the same meta as the reads (or with no reads, if no pair is left)
@@ -373,7 +374,7 @@ def combineReadsWithDatabases(ch_reads, ch_databases) {
 def addSingletons(ch_reads, ch_singletons, ch_units) {
     // the singletons, with whether their sample also has reads
     def ch_singletons_by_reads = ch_singletons
-        .join(ch_units.filter { _meta, _has_reads, has_singletons -> has_singletons }.map { meta, has_reads, _has_singletons -> [meta, has_reads] })
+        .join(ch_units.filter { _meta, _has_reads, has_singletons -> has_singletons }.map { meta, has_reads, _has_singletons -> [meta, has_reads] }, failOnMismatch: true)
         .branch { _meta, _singletons_fastq, has_reads ->
             with_reads: has_reads
             alone: true
@@ -386,7 +387,7 @@ def addSingletons(ch_reads, ch_singletons, ch_units) {
     return ch_reads_by_singletons.alone
         .mix(
             ch_reads_by_singletons.with_singletons
-                .join(ch_singletons_by_reads.with_reads.map { meta, singletons_fastq, _has_reads -> [meta, singletons_fastq] })
+                .join(ch_singletons_by_reads.with_reads.map { meta, singletons_fastq, _has_reads -> [meta, singletons_fastq] }, failOnMismatch: true)
                 .map { meta, input_reads, singletons_fastq -> [meta, input_reads + [singletons_fastq]] }
         )
         .mix(ch_singletons_by_reads.alone.map { meta, singletons_fastq, _has_reads -> [meta, [singletons_fastq]] })
