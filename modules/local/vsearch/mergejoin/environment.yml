@@ -5,3 +5,4 @@ channels:
   - bioconda
 dependencies:
   - vsearch==2.32.0
+  - conda-forge::gzip=1.13

@@ -4,8 +4,8 @@ process CAYMAN_PROFILE {
 
     conda "${moduleDir}/environment.yml"
     container "${workflow.containerEngine in ['singularity', 'apptainer'] && !task.ext.singularity_pull_docker_container
-        ? 'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/b3/b36790ad56052b28ef374a2d230862b0d7dd9d0d599b820d2e6bca34d0be57c4/data'
-        : 'community.wave.seqera.io/library/gqlib:2.14.4--1a47e08f7db4071d'}"
+        ? 'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/36/3609b734e7c54d27ab03a21472e865f775a67a4219a178159efba469d6c04d0a/data'
+        : 'community.wave.seqera.io/library/gqlib_gzip:4969093f84e2a00f'}"
 
     input:
     tuple val(meta), path(bam)

@@ -4,8 +4,8 @@ process VSEARCH_MERGEJOIN {
 
     conda "${moduleDir}/environment.yml"
     container "${workflow.containerEngine in ['singularity', 'apptainer'] && !task.ext.singularity_pull_docker_container
-        ? 'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/cb/cbf8de673c52a3310baca71b9cd912cd62fbfc24685899c4cafcb84f996303dc/data'
-        : 'community.wave.seqera.io/library/vsearch:2.32.0--bee2e68f4ccce807'}"
+        ? 'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/fb/fb2bb9b3ccbafbf992ea5e7676895b9658d09640ae1d55bee167e493c3d0dbf2/data'
+        : 'community.wave.seqera.io/library/vsearch_gzip:00b3988a3cea4cd2'}"
 
     input:
     tuple val(meta), path(reads)
