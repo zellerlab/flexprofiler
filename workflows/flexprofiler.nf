@@ -32,6 +32,9 @@ include { profileDirectory              } from '../subworkflows/local/utils_zell
 include { toJsonValue                   } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 include { aggregationOutdir             } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 include { readCountLabel                } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
+include { autoDownloads                 } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
+include { downloadUnit                  } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
+include { downloadTokens                } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -81,8 +84,31 @@ workflow FLEXPROFILER {
     ch_pathseq_host_dir = params.pathseq_t2t ? file(params.pathseq_host_dir, checkIfExists: true) : []
     ch_pathseq_decoys_bed = params.pathseq_t2t && params.pathseq_decoys_bed ? file(params.pathseq_decoys_bed, checkIfExists: true) : []
 
+    // --sra_download_max_parallel auto: the runs enter the pipeline through TokenGate, as long as tokens are free (one per
+    // run in it, from the start of its download to the end of the preprocessing of its sample: downloadTokens), all the
+    // runs of a sample (downloadUnit) together, in the samplesheet order; a sample gives its tokens back once its reads
+    // are ready for profiling (below, after PATHSEQ_T2T). Otherwise all the runs enter at once, the downloads being
+    // limited to --sra_download_max_parallel at a time (maxForks)
+    def gate = autoDownloads() ? new TokenGate(downloadTokens()) : null
+    if (autoDownloads()) {
+        log.info("[zellerlab/flexprofiler] auto downloads: at most about ${downloadTokens()} runs between the start of their download and the end of their preprocessing")
+        samplesheet
+            .toList()
+            .subscribe { rows ->
+                gate.start(
+                    rows
+                        .groupBy { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> downloadUnit(meta, run_accession) }
+                        .collect { unit, unit_rows -> [unit, unit_rows] }
+                )
+            }
+        ch_samplesheet_gated = gate.channel()
+    }
+    else {
+        ch_samplesheet_gated = samplesheet
+    }
+
     // the reads of the runs given by their SRA accession (no fastq_1) are downloaded first; the other rows pass
-    SRA_DOWNLOAD(samplesheet)
+    SRA_DOWNLOAD(ch_samplesheet_gated)
 
     // Separate channels for paired-end and single-end short-read FASTQ, and PacBio FASTQ (the samplesheet is validated in
     // PIPELINE_INITIALISATION: only ILLUMINA, and PACBIO_SMRT single-end AMPLICON runs)
@@ -195,7 +221,14 @@ workflow FLEXPROFILER {
         SUBWORKFLOW: RUN MERGING
     */
 
-    RUN_MERGING(ch_reads_preprocessed)
+    // the number of runs of each sample and library strategy (the runs of which are merged), for RUN_MERGING to emit
+    // each sample as soon as its runs are preprocessed
+    ch_runs_per_sample = samplesheet
+        .map { meta, _run_accession, _instrument_platform, _fastq_1, _fastq_2 -> [meta.id, meta.library_strategy] }
+        .toList()
+        .map { sample_keys -> sample_keys.countBy { sample_key -> sample_key } }
+
+    RUN_MERGING(ch_reads_preprocessed, ch_runs_per_sample)
 
     /*
         SUBWORKFLOW: PATHSEQ-T2T HOST FILTERING
@@ -233,7 +266,13 @@ workflow FLEXPROFILER {
         SUBWORKFLOW: PROFILING
     */
 
-    PROFILING(ch_reads_runmerged, ch_singletons, ch_final_dbs)
+    PROFILING(ch_reads_runmerged, ch_singletons, PATHSEQ_T2T.out.units, ch_final_dbs)
+
+    // --sra_download_max_parallel auto: a sample gives its tokens back once its reads are ready for profiling, after run
+    // merging and PATHSEQ_T2T (one item per sample, with or without --pathseq_t2t)
+    if (autoDownloads()) {
+        PATHSEQ_T2T.out.units.subscribe { meta, _has_reads, _has_singletons -> gate.done(downloadUnit(meta, meta.run_accession)) }
+    }
 
     // the profiles to merge: those of the profilers, and the reads per host gene of PathSeq-T2T with STAR
     ch_profiles = PROFILING.out.profiles.mix(PATHSEQ_T2T.out.gene_counts)
