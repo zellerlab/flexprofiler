@@ -907,6 +907,31 @@ def toolLibraryStrategy(tool) {
 }
 
 //
+// Whether the downloads are paced by the profiling (--sra_download_max_parallel auto, TokenGate), rather than limited to
+// a number at a time
+//
+def autoDownloads() {
+    return params.sra_download_max_parallel.toString() == 'auto'
+}
+
+//
+// The sample of a run for TokenGate (the unit given its tokens back together): the runs merged together, of a sample and
+// library strategy with --perform_runmerging, else the run itself. The meta map is that of the samplesheet row (with the
+// run accession apart) or of a later step (with meta.run_accession, merged_<strategy> once merged)
+//
+def downloadUnit(meta, run_accession) {
+    return params.perform_runmerging ? [meta.id, meta.library_strategy] : [meta.id, meta.library_strategy, run_accession]
+}
+
+//
+// The tokens of TokenGate: the cluster executor's queueSize, the jobs that Nextflow keeps pending or running (at most
+// one per run of the samples in the gate at a time): the runs beyond it could only wait
+//
+def downloadTokens() {
+    return (workflow.session.config.navigate('executor.queueSize') ?: 100) as Integer
+}
+
+//
 // Whether Bracken is run: --run_bracken if it is set, otherwise with Kraken2 (--run_kraken2)
 //
 def runBracken() {

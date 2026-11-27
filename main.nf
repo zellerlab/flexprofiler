@@ -61,7 +61,8 @@ params {
     download_sra:                    Boolean
     sra_lite:                        Boolean
     sra_download_streams:            Integer
-    sra_download_max_parallel:       Integer
+    // a number, or auto: Object, as a number given in a params file is an Integer, and on the command line a String
+    sra_download_max_parallel:       Object
     save_sra_fastqs:                 Boolean
     perform_repair_pe_order:         Boolean
     skip_preprocessing_qc:           Boolean

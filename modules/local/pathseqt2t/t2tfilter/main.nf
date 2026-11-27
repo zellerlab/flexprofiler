@@ -32,8 +32,9 @@ process PATHSEQT2T_T2TFILTER {
 
     output:
     // the reads not aligned to T2T-CHM13: the pairs (paired-end reads only), and the reads without their mate (for
-    // single-end reads, all the reads); empty if no read is left
-    tuple val(meta), path("*.t2tfilt_{1,2}.fastq.gz")    , emit: paired  , optional: true
+    // single-end reads, all the reads); empty if no read is left. The pairs are an empty list if none is left (and for
+    // single-end reads), so that every sample emits
+    tuple val(meta), path("*.t2tfilt_{1,2}.fastq.gz", arity: '0..*'), emit: paired
     tuple val(meta), path("*.t2tfilt_unpaired.fastq.gz") , emit: unpaired
     // the alignments to T2T-CHM13, of the pairs (paired-end reads only) and of the reads without their mate
     tuple val(meta), path("*.t2t.{paired,unpaired}.bam") , emit: bam

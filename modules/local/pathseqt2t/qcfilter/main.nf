@@ -28,9 +28,10 @@ process PATHSEQT2T_QCFILTER {
     path host_dir
 
     output:
-    // the reads passing the filters with their mate, and without it; of each input, none if no read is left
-    tuple val(meta), path("*.qcfilt_paired.bam")  , emit: paired  , optional: true
-    tuple val(meta), path("*.qcfilt_unpaired.bam"), emit: unpaired, optional: true
+    // the reads passing the filters with their mate, and without it; of each input, an empty list if no read is left
+    // (so that every sample emits, and the joins do not wait for the end of the channels)
+    tuple val(meta), path("*.qcfilt_paired.bam", arity: '0..*')  , emit: paired
+    tuple val(meta), path("*.qcfilt_unpaired.bam", arity: '0..*'), emit: unpaired
     // the reads after each filter, of each input
     tuple val(meta), path("*.filter_metrics.txt") , emit: metrics
     tuple val("${task.process}"), val('gatk4'), eval("gatk --version | sed -n '/GATK.*v/s/.*v//p'"), emit: versions_gatk4, topic: versions

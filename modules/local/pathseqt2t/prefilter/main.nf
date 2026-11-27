@@ -33,8 +33,9 @@ process PATHSEQT2T_PREFILTER {
     output:
     // the reads not aligned to the host: all but the proper pairs (single-end: reads) with an alignment score above 35
     tuple val(meta), path("*.prefilter.unaligned.bam"), emit: unaligned
-    // the reads aligned to the host that overlap the decoy contigs, only if there are any
-    tuple val(meta), path("*.prefilter.decoys.bam")   , emit: decoys, optional: true
+    // the reads aligned to the host that overlap the decoy contigs, only if there are any (an empty list if none, so
+    // that every sample emits, and the join with the unaligned reads does not wait for the end of the channel)
+    tuple val(meta), path("*.prefilter.decoys.bam", arity: '0..*'), emit: decoys
     // samtools flagstat of the input: its primary reads are the raw reads of the read counts
     tuple val(meta), path("*.flagstat.tsv")           , emit: flagstat
     tuple val("${task.process}"), val('samtools'), eval("samtools version | sed '1!d;s/.* //'"), emit: versions_samtools, topic: versions

@@ -21,6 +21,7 @@ workflow PROFILING {
     take:
     reads      // [ [ meta ], [ reads ] ]
     singletons // [ [ meta ], fastq ], the paired-end reads left without their mate by --pathseq_t2t, for Kraken2 and mOTUs
+    units      // [ [ meta ], has_reads, has_singletons ], per sample: whether it has reads and singletons (PATHSEQ_T2T)
     databases  // [ [ meta ], path ]
 
     main:
@@ -93,8 +94,8 @@ workflow PROFILING {
     // [ meta, [ fwd, rev, singletons ] ], or [ meta, [ singletons ] ] if no pair is left. The mOTUs modules leave out
     // the singletons when the file has no reads (checked in the task, not here, so that the head job does not read
     // them). They are not renamed for mOTUs v4, as the unpaired reads are not matched by name
-    ch_reads_for_motus4 = addSingletons(ch_reads_for_motus4, singletons)
-    ch_reads_for_motus3 = addSingletons(reads, singletons)
+    ch_reads_for_motus4 = addSingletons(ch_reads_for_motus4, singletons, units)
+    ch_reads_for_motus3 = addSingletons(reads, singletons, units)
 
     // cayman and gqlib databases are the gene catalogue fasta (db_path), with its bwa index alongside,
     // and the annotation file (annot_db_path). The alignment is shared by all the annotations of a
@@ -359,15 +360,34 @@ def combineReadsWithDatabases(ch_reads, ch_databases) {
 }
 
 /**
-* Add to the reads of each sample its reads left without their mate, if any.
+* Add to the reads of each sample its reads left without their mate, if any. Which samples have reads and singletons is
+* known from ch_units, so that each sample is emitted as soon as its reads and singletons are there: a join with
+* remainder would hold the samples with only one of the two until the end of the channels.
 *
 * @param ch_reads A channel of [ meta, [ reads ] ]
 * @param ch_singletons A channel of [ meta, fastq ], with the same meta as the reads (or with no reads, if no pair is left)
+* @param ch_units A channel of [ meta, has_reads, has_singletons ], one per sample
 * @return A channel of [ meta, [ reads, singletons ] ], [ meta, [ reads ] ] without singletons, [ meta, [ singletons ] ]
 *     without reads
 */
-def addSingletons(ch_reads, ch_singletons) {
-    return ch_reads
-        .join(ch_singletons, remainder: true)
-        .map { meta, input_reads, singletons_fastq -> [meta, (input_reads ?: []) + (singletons_fastq ? [singletons_fastq] : [])] }
+def addSingletons(ch_reads, ch_singletons, ch_units) {
+    // the singletons, with whether their sample also has reads
+    def ch_singletons_by_reads = ch_singletons
+        .join(ch_units.filter { _meta, _has_reads, has_singletons -> has_singletons }.map { meta, has_reads, _has_singletons -> [meta, has_reads] })
+        .branch { _meta, _singletons_fastq, has_reads ->
+            with_reads: has_reads
+            alone: true
+        }
+    // the reads of the samples with singletons (paired-end reads with --pathseq_t2t), and the others
+    def ch_reads_by_singletons = ch_reads.branch { meta, _input_reads ->
+        with_singletons: params.pathseq_t2t && !meta.single_end
+        alone: true
+    }
+    return ch_reads_by_singletons.alone
+        .mix(
+            ch_reads_by_singletons.with_singletons
+                .join(ch_singletons_by_reads.with_reads.map { meta, singletons_fastq, _has_reads -> [meta, singletons_fastq] })
+                .map { meta, input_reads, singletons_fastq -> [meta, input_reads + [singletons_fastq]] }
+        )
+        .mix(ch_singletons_by_reads.alone.map { meta, singletons_fastq, _has_reads -> [meta, [singletons_fastq]] })
 }
