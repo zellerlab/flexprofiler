@@ -27,8 +27,9 @@ files without a header, named after the documentation of the tool:
 (samples_with_empty_profiles: no rows, or a header only, e.g. no feature detected; they have no rows in the output) and
 their names (empty_profile_samples). For Kraken2 and Bracken, the same for the singletons profiles, under singletons.
 
-The profiles are scanned lazily and streamed to the output, so that the memory used does not grow with the number of
-samples. The rows are sorted by sample (singletons last), then as in the profile.
+The profiles are scanned lazily and streamed to the output, and the summary is read back from the output with the
+streaming engine too, so that the memory used does not grow with the number of samples. The rows are sorted by
+sample (singletons last), then as in the profile.
 
 The code is in two parts: the formats of the profilers (one class per format, registered in PROFILERS), and the merge,
 shared by all of them.
@@ -224,7 +225,9 @@ def write_summary(entries, output, singletons, summary):
     """The number of samples, and the samples with empty profiles (no rows in the output, read back from its sample
     columns), as JSON. The singletons profiles of Kraken2 and Bracken are counted apart."""
     keys = ["sample", "singletons"] if singletons else ["sample"]
-    with_rows = set(pl.scan_parquet(output).select(keys).unique().collect().iter_rows())
+    # streaming: the in-memory engine would load the whole sample column (billions of rows for a gene profile) before
+    # taking its unique values
+    with_rows = set(pl.scan_parquet(output).select(keys).unique().collect(engine="streaming").iter_rows())
 
     def counts(selected):
         empty = [entry["sample"] for entry in selected if tuple(entry[key] for key in keys) not in with_rows]
