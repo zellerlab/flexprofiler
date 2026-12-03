@@ -81,6 +81,23 @@ workflow READ_DOWNLOAD {
         ch_published = channel.empty()
     }
 
+    // the NODE files kept although their md5 is not the one NODE gives (the same md5 in two downloads, bin/node_fetch.sh):
+    // a warning each, and their list in downloaded_reads/node_md5_mismatches.tsv (only if there are any)
+    ch_md5_mismatches = NODE_FETCH.out.files
+        .flatMap { meta, node_files ->
+            node_files.splitCsv(header: true, sep: '\t')
+                .findAll { node_file -> node_file.downloaded_md5 != node_file.node_md5 }
+                .collect { node_file -> [sample: meta.id, run_accession: meta.run_accession, node_file: node_file] }
+        }
+        .map { mismatch ->
+            log.warn("[zellerlab/flexprofiler] NODE gives md5 ${mismatch.node_file.node_md5} for ${mismatch.node_file.node_name} (${mismatch.node_file.node_data_accession}) of run ${mismatch.run_accession}, sample ${mismatch.sample}, but two downloads of it had md5 ${mismatch.node_file.downloaded_md5}: kept, listed in downloaded_reads/node_md5_mismatches.tsv")
+            mismatch
+        }
+        .collectFile(name: 'node_md5_mismatches.tsv', sort: true, newLine: true, seed: ['sample', 'run_accession', 'node_name', 'node_data_accession', 'node_size', 'node_md5', 'downloaded_md5'].join('\t')) { mismatch ->
+            [mismatch.sample, mismatch.run_accession, mismatch.node_file.node_name, mismatch.node_file.node_data_accession, mismatch.node_file.node_size, mismatch.node_file.node_md5, mismatch.node_file.downloaded_md5].join('\t')
+        }
+    ch_published = ch_published.mix(ch_md5_mismatches.map { mismatches -> [mismatches, 'downloaded_reads/'] })
+
     emit:
     samplesheet = ch_samplesheet // channel: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ], with the FASTQ files of every run
     published   = ch_published   // channel: [ file, target ], the files to publish (publishFiles)

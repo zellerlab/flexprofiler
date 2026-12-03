@@ -9,18 +9,20 @@
 # differ only in a 1 and a 2 (e.g. x.R1.fq.gz and x.R2.fq.gz), the 1 being the first mate. The files are downloaded over
 # HTTPS by aria2c in one connection (NODE's server does not serve parts of a file, so a download can be neither split
 # nor resumed), retried from the start up to --retries times when it breaks or stalls (10 kB/s or less), then checked
-# against their size and md5. They are written to the current directory, gzipped (by gzip if they were not, as found
+# against their size and md5. A file of the right size but another md5 is downloaded again: if it has the same md5
+# again, the file served by NODE is taken to differ from the md5 that NODE gives, and is kept with a warning (column
+# downloaded_md5 of ACCESSION.node_files.tsv); otherwise the download is an error (exit 1). They are written to the current directory, gzipped (by pigz if they were not, as found
 # from their content, not their name), as ACCESSION_1.fastq.gz and ACCESSION_2.fastq.gz, or ACCESSION.fastq.gz for a
 # single-end run, with ACCESSION.node_files.tsv, the downloaded files and their original names. A run that cannot be
 # downloaded (not found, not public, no FASTQ file, or files that cannot be paired) exits with 3. Needs curl, jq,
-# aria2c, gzip, md5sum, od and stat.
+# aria2c, pigz, md5sum, nproc, od and stat.
 set -euo pipefail
 
 RETRIES=20
 NODE_API="https://www.biosino.org/node/api"
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -111,17 +113,12 @@ else
     cannot_download "${#files[@]} FASTQ files (${names[*]}), more than the two mates of a paired-end run"
 fi
 
-printf 'file\tnode_name\tnode_data_accession\tnode_size\tnode_md5\tgzipped_here\n' >"${ACCESSION}.node_files.tsv"
-for i in "${!files[@]}"; do
-    IFS=$'\t' read -r name data_no size md5 <<<"${files[i]}"
-    download="${prefixes[i]}.download"
-    url="${NODE_API}/download/node/data/public/${data_no}"
-    log "$ACCESSION ($run_no): $name ($data_no), $size bytes, from $url"
-
-    # --always-resume=false: a download that cannot be resumed (the server does not serve parts of a file) starts again
+# download URL OUT: --always-resume=false, a download that cannot be resumed (the server does not serve parts of a file)
+# starts again
+download() {
     aria2c \
         --dir . \
-        --out "$download" \
+        --out "$2" \
         --max-connection-per-server 1 \
         --split 1 \
         --continue=true \
@@ -137,14 +134,37 @@ for i in "${!files[@]}"; do
         --console-log-level warn \
         --summary-interval 60 \
         --download-result full \
-        "$url"
+        "$1"
+}
+
+printf 'file\tnode_name\tnode_data_accession\tnode_size\tnode_md5\tdownloaded_md5\tgzipped_here\n' >"${ACCESSION}.node_files.tsv"
+for i in "${!files[@]}"; do
+    IFS=$'\t' read -r name data_no size md5 <<<"${files[i]}"
+    download="${prefixes[i]}.download"
+    url="${NODE_API}/download/node/data/public/${data_no}"
+    log "$ACCESSION ($run_no): $name ($data_no), $size bytes, from $url"
+    download "$url" "$download"
 
     got_size=$(stat -c %s "$download")
     got_md5=$(md5sum "$download" | cut -d ' ' -f 1)
-    if [[ "$got_size" != "$size" || "$got_md5" != "$md5" ]]; then
+    if [[ "$got_size" != "$size" ]]; then
         echo "node_fetch.sh: $ACCESSION: $name has $got_size bytes and md5 $got_md5, expected $size bytes and md5 $md5" >&2
         rm -f "$download" "${download}.aria2"
         exit 1
+    fi
+    # the right size but another md5: a transfer that went wrong, or a file that differs from the md5 given by NODE.
+    # Downloaded again: the same md5 twice is the file as NODE serves it
+    if [[ "$got_md5" != "$md5" ]]; then
+        log "$ACCESSION: $name has md5 $got_md5, expected $md5: downloading it again"
+        download "$url" "${download}.again"
+        again_md5=$(md5sum "${download}.again" | cut -d ' ' -f 1)
+        rm -f "${download}.again" "${download}.again.aria2"
+        if [[ "$again_md5" != "$got_md5" ]]; then
+            echo "node_fetch.sh: $ACCESSION: $name has md5 $got_md5, then $again_md5 downloaded again, expected $md5" >&2
+            rm -f "$download" "${download}.aria2"
+            exit 1
+        fi
+        echo "node_fetch.sh: WARNING: $ACCESSION: $name has md5 $got_md5 in two downloads, but NODE gives $md5: kept" >&2
     fi
 
     # gzipped or not by its first bytes (the gzip magic number, 1f 8b), whatever its name says; otherwise a FASTQ
@@ -155,12 +175,12 @@ for i in "${!files[@]}"; do
         mv "$download" "$output"
         gzipped=no
     elif [[ "$(head -c 1 "$download")" == @ ]]; then
-        gzip --no-name --stdout "$download" >"$output"
+        pigz --no-name --processes "$(nproc)" --stdout "$download" >"$output"
         rm "$download"
         gzipped=yes
     else
         cannot_download "$name is neither gzipped nor a FASTQ file (it starts with the bytes $magic)"
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$output" "$name" "$data_no" "$size" "$md5" "$gzipped" >>"${ACCESSION}.node_files.tsv"
-    log "$ACCESSION: $name downloaded and checked (md5 $md5), as $output$([[ $gzipped == yes ]] && echo ' (gzipped here)')"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$output" "$name" "$data_no" "$size" "$md5" "$got_md5" "$gzipped" >>"${ACCESSION}.node_files.tsv"
+    log "$ACCESSION: $name downloaded and checked (md5 $got_md5$([[ $got_md5 != "$md5" ]] && echo ", NODE gives $md5")), as $output$([[ $gzipped == yes ]] && echo ' (gzipped here)')"
 done

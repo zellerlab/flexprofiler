@@ -8,3 +8,4 @@ dependencies:
   - conda-forge::coreutils
   - conda-forge::curl
   - conda-forge::jq
+  - conda-forge::pigz

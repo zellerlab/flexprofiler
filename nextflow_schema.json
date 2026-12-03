@@ -105,10 +105,10 @@
                             "pattern": "^(auto|[1-9][0-9]*)$"
                         }
                     ],
-                    "default": 4,
+                    "default": "auto",
                     "fa_icon": "fas fa-layer-group",
                     "description": "Maximum number of runs downloaded at the same time, or auto",
-                    "help_text": "A number: the maxForks of the download tasks, of each source apart (SRATOOLS_FETCH for the SRA, NODE_FETCH for NODE), the runs beyond it waiting for a download to end; the conversion to FASTQ (SRATOOLS_FASTERQDUMP) is not limited by it. The limit is per source, so the NODE downloads run alongside the SRA ones. auto: the runs enter the pipeline as fast as the samples before them are preprocessed, at most about the cluster executor's queueSize runs being between the start of their download and the end of their preprocessing (all the runs of a sample enter together, and leave once its reads are ready for profiling, after run merging and PathSeq-T2T); the downloads are then limited only by that. The samples enter local first (given by their FASTQ files), then SRA, then NODE, by their slowest source."
+                    "help_text": "A number: the maxForks of the download tasks, of each source apart (SRATOOLS_FETCH for the SRA, NODE_FETCH for NODE), the runs beyond it waiting for a download to end; the conversion to FASTQ (SRATOOLS_FASTERQDUMP) is not limited by it. The limit is per source, so the NODE downloads run alongside the SRA ones. auto (the default): the runs enter the pipeline as fast as the samples before them are preprocessed, at most about the cluster executor's queueSize runs being between the start of their download and the end of their preprocessing (all the runs of a sample enter together, and leave once its reads are ready for profiling, after run merging and PathSeq-T2T); the downloads are then limited only by that. The samples enter local first (given by their FASTQ files), then SRA, then NODE, by their slowest source."
                 },
                 "save_downloaded_fastqs": {
                     "type": "boolean",

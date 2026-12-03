@@ -60,12 +60,12 @@ The reads of the runs of the samplesheet given by their SRA or NODE accession (s
 - `downloaded_reads/<sample>/`
   - `<run_accession>_{1,2}.fastq.gz`: the reads of a paired-end run, or `<run_accession>.fastq.gz` of a single-end run, as fasterq-dump wrote them (SRA) or as downloaded, gzipped if they were not (NODE)
   - `<run_accession>.fasterq-dump.log` (SRA): the log of fasterq-dump, with the numbers of spots and reads, and of the unpaired reads dropped
-  - `<run_accession>.node_files.tsv` (NODE): the files downloaded, with their original names, NODE data accessions, sizes and md5, and whether they were gzipped by the pipeline
+  - `<run_accession>.node_files.tsv` (NODE): the files downloaded, with their original names, NODE data accessions, sizes, the md5 given by NODE and the md5 downloaded, and whether they were gzipped by the pipeline
   - `samplesheet.csv`: the downloaded runs of the sample, with the absolute paths of their saved reads, to run the pipeline on them again without downloading
 
 </details>
 
-This directory is only present with `--save_downloaded_fastqs`.
+This directory is only present with `--save_downloaded_fastqs`, apart from `downloaded_reads/node_md5_mismatches.tsv`, always written when NODE files were kept although their md5 is not the one NODE gives (the same md5 in two downloads): their sample, run, original name, NODE data accession, size, the md5 given by NODE and the md5 downloaded.
 
 ### BBMap repair
 
