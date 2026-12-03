@@ -928,7 +928,9 @@ def downloadOrder(rows) {
     return rows
         .groupBy { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> downloadUnit(meta, run_accession) }
         .collect { unit, unit_rows -> [unit, unit_rows] }
-        .sort { _unit, unit_rows ->
+        // a one-parameter closure: a sort key (stable sort); with two parameters it would be a comparator of two units
+        .sort { unit_and_rows ->
+            def (_unit, unit_rows) = unit_and_rows
             unit_rows.collect { _meta, run_accession, _instrument_platform, fastq_1, _fastq_2 -> ranks[fastq_1 ? 'local' : downloadSource(run_accession)] }.max()
         }
 }
