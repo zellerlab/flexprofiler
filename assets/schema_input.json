@@ -16,7 +16,7 @@
             "run_accession": {
                 "type": ["string", "integer"],
                 "pattern": "^[^\\s]+$",
-                "errorMessage": "Run accession must be provided and cannot contain spaces. Without fastq_1, it must be an SRA run accession (SRR, ERR or DRR followed by digits), whose reads are downloaded."
+                "errorMessage": "Run accession must be provided and cannot contain spaces. Without fastq_1, it must be the accession of a run whose reads are downloaded: SRA (SRR, ERR or DRR followed by digits) or NODE (OER followed by digits)."
             },
             "instrument_platform": {
                 "type": "string",
@@ -35,14 +35,14 @@
                 "exists": true,
                 "format": "file-path",
                 "pattern": "^\\S+\\.f(ast)?q\\.gz$",
-                "errorMessage": "Gzipped FastQ file for reads 1 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. It can be left empty to download the reads of the run from the SRA, run_accession being then its accession (SRR, ERR or DRR followed by digits)."
+                "errorMessage": "Gzipped FastQ file for reads 1 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. It can be left empty to download the reads of the run, run_accession being then its accession: of the SRA (SRR, ERR or DRR followed by digits) or of NODE (OER followed by digits)."
             },
             "fastq_2": {
                 "type": "string",
                 "exists": true,
                 "format": "file-path",
                 "pattern": "^\\S+\\.f(ast)?q\\.gz$",
-                "errorMessage": "Gzipped FastQ file for reads 2 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. If not applicable (single-end reads, or reads downloaded from the SRA), leave it empty."
+                "errorMessage": "Gzipped FastQ file for reads 2 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. If not applicable (single-end reads, or downloaded reads), leave it empty."
             },
             "processing_batch": {
                 "type": ["string", "integer"],
@@ -58,8 +58,8 @@
                 "properties": {
                     "run_accession": {
                         "type": "string",
-                        "pattern": "^[SED]RR[0-9]+$",
-                        "errorMessage": "Without fastq_1, run_accession must be an SRA run accession (SRR, ERR or DRR followed by digits), whose reads are downloaded."
+                        "pattern": "^([SED]RR|OER)[0-9]+$",
+                        "errorMessage": "Without fastq_1, run_accession must be the accession of a run whose reads are downloaded: of the SRA (SRR, ERR or DRR followed by digits) or of NODE (OER followed by digits)."
                     }
                 }
             }

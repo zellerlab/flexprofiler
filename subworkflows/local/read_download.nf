@@ -1,18 +1,21 @@
 //
-// Download the reads of the runs of the samplesheet without FASTQ files (no fastq_1), whose run_accession is an SRA run
-// accession (SRR, ERR or DRR): the SRA file of each run (SRATOOLS_FETCH: the full file, or the SRA lite one with
-// --sra_lite, --sra_download_streams parallel streams each, --sra_download_max_parallel runs at a time), converted to
-// gzipped FASTQ (SRATOOLS_FASTERQDUMP). Their rows are then as those of the runs given with their FASTQ files, single-
-// or paired-end as downloaded; the other rows pass unchanged
+// Download the reads of the runs of the samplesheet without FASTQ files (no fastq_1), from the source their
+// run_accession names: an SRA run accession (SRR, ERR or DRR), the SRA file of each run (SRATOOLS_FETCH: the full file,
+// or the SRA lite one with --sra_lite, --sra_download_streams parallel streams each), converted to gzipped FASTQ
+// (SRATOOLS_FASTERQDUMP); a NODE run accession (OER), its FASTQ files (NODE_FETCH), gzipped if they were not.
+// --download_max_parallel runs at a time per source. Their rows are then as those of the runs given with their FASTQ
+// files, single- or paired-end as downloaded; the other rows pass unchanged
 //
 
 include { SRATOOLS_FETCH       } from '../../modules/local/sratools/fetch/main'
 include { SRATOOLS_FASTERQDUMP } from '../../modules/local/sratools/fasterqdump/main'
+include { NODE_FETCH           } from '../../modules/local/node/fetch/main'
 include { publishFiles         } from './utils_zellerlab_flexprofiler_pipeline'
 include { aggregationOutdir    } from './utils_zellerlab_flexprofiler_pipeline'
 include { validateRunMerging   } from './utils_zellerlab_flexprofiler_pipeline'
+include { downloadSource       } from './utils_zellerlab_flexprofiler_pipeline'
 
-workflow SRA_DOWNLOAD {
+workflow READ_DOWNLOAD {
     take:
     samplesheet // channel: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ], the rows of the samplesheet
 
@@ -23,15 +26,22 @@ workflow SRA_DOWNLOAD {
     }
 
     // the run accession and platform are carried in the meta map through the download, and taken out of it again
-    // after, so that the meta map of the downloaded runs is as that of the others
-    SRATOOLS_FETCH(
-        ch_rows.download.map { meta, run_accession, instrument_platform, _fastq_1, _fastq_2 ->
+    // after, so that the meta map of the downloaded runs is as that of the others. The source of each run is chosen from
+    // its accession (the samplesheet schema allows only these): the SRA (SRR, ERR, DRR) or NODE (OER)
+    ch_to_download = ch_rows.download
+        .map { meta, run_accession, instrument_platform, _fastq_1, _fastq_2 ->
             [meta + [run_accession: run_accession, instrument_platform: instrument_platform], run_accession]
         }
-    )
+        .branch { _meta, run_accession ->
+            sra: downloadSource(run_accession) == 'sra'
+            node: downloadSource(run_accession) == 'node'
+        }
+    SRATOOLS_FETCH(ch_to_download.sra)
     SRATOOLS_FASTERQDUMP(SRATOOLS_FETCH.out.sra)
+    // the samples come local first, then SRA, then NODE (downloadOrder in FLEXPROFILER)
+    NODE_FETCH(ch_to_download.node)
 
-    ch_downloaded = SRATOOLS_FASTERQDUMP.out.reads.map { meta, reads ->
+    ch_downloaded = SRATOOLS_FASTERQDUMP.out.reads.mix(NODE_FETCH.out.reads).map { meta, reads ->
         def fastqs = [reads].flatten().sort { fastq -> fastq.name }
         def run_meta = meta - meta.subMap(['run_accession', 'instrument_platform'])
         if (meta.instrument_platform == 'PACBIO_SMRT' && fastqs.size() > 1) {
@@ -48,22 +58,23 @@ workflow SRA_DOWNLOAD {
         ch_samplesheet.toList().map { rows -> validateRunMerging(rows) }
     }
 
-    // --save_sra_fastqs: the reads and the fasterq-dump log of each run, under sra_download/<sample>/, with a
+    // --save_downloaded_fastqs: the reads of each run, with the fasterq-dump log (SRA) or the list of the downloaded files
+    // (NODE: <run_accession>.node_files.tsv), under downloaded_reads/<sample>/, with a
     // samplesheet of the downloaded runs of the sample pointing to them, to run the pipeline again without downloading.
     // The samplesheets of all the samples can be joined with
-    // awk 'FNR > 1 || NR == 1' <outdir>/sra_download/*/samplesheet.csv
-    if (params.save_sra_fastqs) {
+    // awk 'FNR > 1 || NR == 1' <outdir>/downloaded_reads/*/samplesheet.csv
+    if (params.save_downloaded_fastqs) {
         def outdir = aggregationOutdir()
         ch_sample_samplesheets = ch_downloaded
             .collectFile(sort: true, newLine: true, seed: 'sample,run_accession,instrument_platform,library_strategy,fastq_1,fastq_2') { meta, run_accession, instrument_platform, fastq_1, fastq_2 ->
-                def directory = "${outdir}/sra_download/${meta.id}"
+                def directory = "${outdir}/downloaded_reads/${meta.id}"
                 def row = [meta.id, run_accession, instrument_platform, meta.library_strategy, "${directory}/${fastq_1.name}", fastq_2 ? "${directory}/${fastq_2.name}" : '']
                 ["${meta.id}.samplesheet.csv", row.join(',')]
             }
             .map { sample_samplesheet -> [[id: sample_samplesheet.name.replaceFirst('\\.samplesheet\\.csv$', '')], sample_samplesheet] }
-        ch_published = publishFiles(SRATOOLS_FASTERQDUMP.out.reads.mix(SRATOOLS_FASTERQDUMP.out.log), { meta -> "sra_download/${meta.id}" })
+        ch_published = publishFiles(SRATOOLS_FASTERQDUMP.out.reads.mix(SRATOOLS_FASTERQDUMP.out.log, NODE_FETCH.out.reads, NODE_FETCH.out.files), { meta -> "downloaded_reads/${meta.id}" })
             .mix(
-                ch_sample_samplesheets.map { meta, sample_samplesheet -> [sample_samplesheet, "sra_download/${meta.id}/samplesheet.csv"] }
+                ch_sample_samplesheets.map { meta, sample_samplesheet -> [sample_samplesheet, "downloaded_reads/${meta.id}/samplesheet.csv"] }
             )
     }
     else {

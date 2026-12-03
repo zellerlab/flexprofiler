@@ -92,44 +92,59 @@ This will allow classification optimisation for each data type, and make MultiQC
 | Column                | Description                                                                                                                                                                             |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sample`              | Unique sample name [required].                                                                                                                                                          |
-| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required]. Without `fastq_1`, the SRA accession of the run (SRR, ERR or DRR followed by digits), whose reads are downloaded (see [Runs downloaded from the SRA](#runs-downloaded-from-the-sra)). |
+| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required]. Without `fastq_1`, the accession of the run in the SRA (SRR, ERR or DRR followed by digits) or in NODE (OER followed by digits), whose reads are downloaded (see [Runs downloaded from the SRA or NODE](#runs-downloaded-from-the-sra-or-node)). |
 | `instrument_platform` | Sequencing platform reads generated on, from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=instrument_platform): `ILLUMINA`, or `PACBIO_SMRT` for `AMPLICON` runs only [required]. |
 | `library_strategy`    | `WGS` (shotgun metagenomics) or `AMPLICON` (e.g. 16S), from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=library_strategy). Defaults to `WGS` when empty or when the column is missing [optional]. |
-| `fastq_1`             | Path or URL to sequencing reads or for Illumina R1 sequencing reads in FASTQ format. Must be gzipped [required, unless the reads are downloaded from the SRA: then left empty].         |
+| `fastq_1`             | Path or URL to sequencing reads or for Illumina R1 sequencing reads in FASTQ format. Must be gzipped [required, unless the reads are downloaded: then left empty].         |
 | `fastq_2`             | Path or URL to Illumina R2 sequencing reads in FASTQ format. Must be gzipped. Can be left empty if single end data.                                                                     |
 | `processing_batch`    | The batch of the run, for large datasets processed one batch at a time with `--large_scale` (see [Large datasets](zellerlab.md#large-datasets-processed-in-batches)), or a batch processed alone with `--processing_batch <batch>`. All the runs of a sample must be in the same batch. Ignored otherwise [optional]. |
 
 An [example samplesheet](../assets/samplesheet.csv) has been provided with the pipeline.
 
-### Runs downloaded from the SRA
+### Runs downloaded from the SRA or NODE
 
-A run can be given by its accession instead of its FASTQ files, with `--download_sra` (off by default, set by the profile `zellerlab_large_scale`; without it a run without `fastq_1` is an error at startup): with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ), whose reads the pipeline downloads before processing them as those of the other runs. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
+A run can be given by its accession instead of its FASTQ files, with `--download_reads` (off by default, set by the profile `zellerlab_large_scale`; without it a run without `fastq_1` is an error at startup): with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of a run whose reads the pipeline downloads before processing them as those of the other runs, from the source the accession names:
+
+- an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ): downloaded from the SRA (see [SRA runs](#sra-runs))
+- a run of [NODE](https://www.biosino.org/node), the National Omics Data Encyclopedia (OER followed by digits, e.g. `OER00373782`, or its short form `OER373782`): its FASTQ files, downloaded from NODE (see [NODE runs](#node-runs))
+
+Any other accession is an error at startup. The sources, their servers and their limits are listed in [Download sources](downloads.md). The samples enter the pipeline by the source of their runs, otherwise in the samplesheet order: first those with local runs only (given by their FASTQ files, preprocessed while the others download), then those with SRA runs, then those with NODE runs, a sample going by its slowest source (e.g. a sample with a local and a NODE run goes with the NODE ones). With `--download_max_parallel auto` this delays the NODE downloads until the SRA samples have entered (they can overlap the last SRA downloads); with a number, the limit is per source, so the NODE downloads start at once, alongside the SRA ones. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
 
 ```csv title="samplesheet.csv"
 sample,run_accession,instrument_platform,library_strategy,fastq_1,fastq_2
 2612,SRR1553607,ILLUMINA,WGS,,
 2612,lane1,ILLUMINA,WGS,2612_lane1_R1.fq.gz,2612_lane1_R2.fq.gz
 2613,ERR5766181,ILLUMINA,WGS,,
+0A001,OER00373782,ILLUMINA,AMPLICON,,
 ```
 
-`instrument_platform` (and `library_strategy`, unless WGS) must still be given: they are not looked up. Whether a run is single- or paired-end is known from its downloaded reads. Each accession can be given only once.
+`instrument_platform` (and `library_strategy`, unless WGS) must still be given: they are not looked up (NODE, for one, calls "Metagenomic" studies that are 16S amplicons). Whether a run is single- or paired-end is known from its downloaded reads. Each accession can be given only once.
+
+#### SRA runs
 
 Each run is downloaded as its SRA file, found with NCBI's locate API, the service of `prefetch`:
 
 - by default the full SRA file, from the AWS Open Data bucket of the SRA, with the original base qualities
 - with `--sra_lite`, the SRA lite file, from NCBI's own server: a third to two thirds of the size, so faster to download and convert, but without the base qualities (every base of a read gets Q30, or Q3 if the read did not pass the filter of the instrument). Quality filtering and trimming then do nothing, and the QC reports of these reads are not meaningful
 
-The file is downloaded by aria2c in `--sra_download_streams` parallel connections (default 8, at most 16, the limit of aria2c per server; 16 in `zellerlab_shark` and `zellerlab_alice`, the fastest that aria2c can open in tests from their compute nodes), resumed and retried when they break or stall, and checked against the size and md5 given by NCBI. At most `--sra_download_max_parallel` runs (default 4) are downloaded at a time, so that the connections open at a time are at most the streams times this. With `--sra_download_max_parallel auto` the runs instead enter the pipeline as fast as the samples before them are preprocessed: each run takes a token from the start of its download, all the runs of a sample (merged together with `--perform_runmerging`) entering together as soon as one token is free, and the sample gives them back once its reads are ready for profiling (after run merging and PathSeq-T2T). There are as many tokens as the cluster executor's `queueSize` (100 in `zellerlab_shark`, 1000 in `zellerlab_alice`), the jobs that Nextflow keeps in the cluster's queue: the runs beyond them could only wait. The downloads are then not limited to a number at a time, so that they keep up with the rest of the pipeline without downloading far ahead of it. The SRA file is then converted to gzipped FASTQ with `fasterq-dump --split-3 --skip-technical`: the reads of a paired-end run left without their mate are dropped (their number is in the log of fasterq-dump). The compute nodes need access to the internet.
+The file is downloaded by aria2c in `--sra_download_streams` parallel connections (default 8, at most 16, the limit of aria2c per server; 16 in `zellerlab_shark` and `zellerlab_alice`, the fastest that aria2c can open in tests from their compute nodes), resumed and retried when they break or stall, and checked against the size and md5 given by NCBI. At most `--download_max_parallel` runs (default 4) are downloaded at a time (from each source: the SRA and NODE), so that the connections open at a time are at most the streams times this. With `--download_max_parallel auto` the runs instead enter the pipeline as fast as the samples before them are preprocessed: each run takes a token from the start of its download, all the runs of a sample (merged together with `--perform_runmerging`) entering together as soon as one token is free, and the sample gives them back once its reads are ready for profiling (after run merging and PathSeq-T2T). There are as many tokens as the cluster executor's `queueSize` (100 in `zellerlab_shark`, 1000 in `zellerlab_alice`), the jobs that Nextflow keeps in the cluster's queue: the runs beyond them could only wait. The downloads are then not limited to a number at a time, so that they keep up with the rest of the pipeline without downloading far ahead of it. The SRA file is then converted to gzipped FASTQ with `fasterq-dump --split-3 --skip-technical`: the reads of a paired-end run left without their mate are dropped (their number is in the log of fasterq-dump). The compute nodes need access to the internet.
 
-The downloaded reads are kept only in the work directory, unless `--save_sra_fastqs` is given: then they are saved under `sra_download/<sample>/` (see [output docs](output.md#sra-download)), with a `samplesheet.csv` of the downloaded runs of the sample pointing to them, to run the pipeline again on the saved reads without downloading them. The samplesheets of all the samples can be joined with
+#### NODE runs
+
+The public FASTQ files of each run (`.fq` or `.fastq`, gzipped or not) are found with the API of NODE's website, downloaded over HTTPS (`NODE_FETCH`, `bin/node_fetch.sh`), checked against the size and md5 given by NODE, and gzipped if they were not. A run with one FASTQ file is single-end; with two, paired-end, if their names differ only in a 1 and a 2 (e.g. `x.R1.fq.gz` and `x.R2.fq.gz`), the file with the 1 being the first mate. A run that is not found or not public, or with no FASTQ file, more than two, or two that are not named as mates, fails without retries. NODE's server does not serve parts of a file, so each file is downloaded in one connection (`--sra_download_streams` does not apply), and a broken download starts again from the beginning; the speed is low from Europe (0.3-3 MB/s per file in a test), so more runs in parallel (`--download_max_parallel`) make up for it. The reads are named as those of the SRA runs, `<run_accession>_{1,2}.fastq.gz` or `<run_accession>.fastq.gz`, with `run_accession` as given in the samplesheet, and `<run_accession>.node_files.tsv` lists the original names, NODE data accessions (OED) and md5 of the files.
+
+#### Saving the downloaded reads
+
+
+The downloaded reads are kept only in the work directory, unless `--save_downloaded_fastqs` is given: then they are saved under `downloaded_reads/<sample>/` (see [output docs](output.md#downloaded-reads)), with a `samplesheet.csv` of the downloaded runs of the sample pointing to them, to run the pipeline again on the saved reads without downloading them. The samplesheets of all the samples can be joined with
 
 ```bash
-awk 'FNR > 1 || NR == 1' <outdir>/sra_download/*/samplesheet.csv > samplesheet.csv
+awk 'FNR > 1 || NR == 1' <outdir>/downloaded_reads/*/samplesheet.csv > samplesheet.csv
 ```
 
-With `--large_scale`, the runs of each batch are downloaded by the run that processes it, and their files are deleted with the task directories of the batch once it is done; `--save_sra_fastqs` then needs a `--publish_dir_mode` that copies the files (`copy`, the default, `move` or `link`).
+With `--large_scale`, the runs of each batch are downloaded by the run that processes it, and their files are deleted with the task directories of the batch once it is done; `--save_downloaded_fastqs` then needs a `--publish_dir_mode` that copies the files (`copy`, the default, `move` or `link`).
 
-The options of the two steps can be changed with `ext.args` in a custom config, e.g. the tries of aria2c (20 by default) and the options of fasterq-dump:
+The options of the steps can be changed with `ext.args` in a custom config, e.g. the tries of aria2c (20 by default) and the options of fasterq-dump:
 
 ```groovy
 process {
@@ -138,6 +153,9 @@ process {
     }
     withName: SRATOOLS_FASTERQDUMP {
         ext.args = '--skip-technical --min-read-len 50'
+    }
+    withName: NODE_FETCH {
+        ext.args = '--retries 50'
     }
 }
 ```

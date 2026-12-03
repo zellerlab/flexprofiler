@@ -101,7 +101,7 @@ workflow PIPELINE_INITIALISATION {
     // in the meta map (which would change the hash of every task, and so what -resume reuses)
     def samplesheet_rows = selectProcessingBatch(samplesheetToList(input, "assets/schema_input.json"), processing_batch)
     validatePacbio(samplesheet_rows)
-    validateSraDownloads(samplesheet_rows)
+    validateReadDownloads(samplesheet_rows)
     if (params.perform_runmerging) {
         validateRunMerging(samplesheet_rows)
     }
@@ -797,8 +797,8 @@ def validateRunMerging(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     // With pair merging, paired-end reads become single-end before run merging, so endedness can differ: with
     // --shortread_qc_mergepairs, and for amplicon reads unless --amplicon_pair_handling is none. The endedness of the
-    // runs downloaded from the SRA (no fastq_1) is known only once they are downloaded: it is left out here, and
-    // SRA_DOWNLOAD checks all the runs again with their downloaded reads
+    // runs downloaded from the SRA or NODE (no fastq_1) is known only once they are downloaded: it is left out here, and
+    // READ_DOWNLOAD checks all the runs again with their downloaded reads
     def pairs_merged = params.perform_shortread_qc && params.shortread_qc_mergepairs
     // the WGS and AMPLICON runs of a sample are merged separately
     rows.groupBy { row -> [row[0].id, row[0].library_strategy] }.each { sample_strategy, sample_rows ->
@@ -822,16 +822,16 @@ def validateRunMerging(rows) {
 }
 
 //
-// Validate the runs downloaded from the SRA (no fastq_1, run_accession their accession: the schema checks it): only
-// with --download_sra, each accession at most once, and, when their FASTQ files are published (--save_sra_fastqs) by a dataset processed in
+// Validate the runs downloaded from the SRA or NODE (no fastq_1, run_accession their accession: the schema checks it): only
+// with --download_reads, each accession at most once, and, when their FASTQ files are published (--save_downloaded_fastqs) by a dataset processed in
 // batches, whose task directories are deleted once done (--large_scale), a publishing mode that copies them
 //
-def validateSraDownloads(rows) {
+def validateReadDownloads(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     def downloaded = rows.findAll { _meta, _run_accession, _instrument_platform, fastq_1, _fastq_2 -> !fastq_1 }
-    if (downloaded && !params.download_sra) {
+    if (downloaded && !params.download_reads) {
         def listed = downloaded.take(5).collect { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> "${meta.id} ${run_accession}" }
-        error("[zellerlab/flexprofiler] ERROR: ${downloaded.size()} runs of the samplesheet have no fastq_1, e.g. ${listed.join(', ')}: give their FASTQ files, or --download_sra to download their reads from the SRA (run_accession being their accession)")
+        error("[zellerlab/flexprofiler] ERROR: ${downloaded.size()} runs of the samplesheet have no fastq_1, e.g. ${listed.join(', ')}: give their FASTQ files, or --download_reads to download their reads from the SRA or NODE (run_accession being their accession)")
     }
     def repeated = downloaded
         .groupBy { _meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> run_accession }
@@ -840,10 +840,10 @@ def validateSraDownloads(rows) {
         def listed = repeated.collect { run_accession, accession_rows ->
             "${run_accession} (samples ${accession_rows.collect { meta, _run_accession, _instrument_platform, _fastq_1, _fastq_2 -> meta.id }.join(', ')})"
         }
-        error("[zellerlab/flexprofiler] ERROR: the reads of these runs would be downloaded from the SRA more than once, please give each accession only once in the samplesheet: ${listed.join('; ')}")
+        error("[zellerlab/flexprofiler] ERROR: the reads of these runs would be downloaded more than once, please give each accession only once in the samplesheet: ${listed.join('; ')}")
     }
-    if (downloaded && params.save_sra_fastqs && params.large_scale && params.publish_dir_mode in ['symlink', 'rellink']) {
-        error("[zellerlab/flexprofiler] ERROR: --save_sra_fastqs with --large_scale needs a --publish_dir_mode that copies the files ('copy', the default, 'move' or 'link'): the task directories of the batches done are deleted, which would leave the ${params.publish_dir_mode}s to the downloaded reads broken")
+    if (downloaded && params.save_downloaded_fastqs && params.large_scale && params.publish_dir_mode in ['symlink', 'rellink']) {
+        error("[zellerlab/flexprofiler] ERROR: --save_downloaded_fastqs with --large_scale needs a --publish_dir_mode that copies the files ('copy', the default, 'move' or 'link'): the task directories of the batches done are deleted, which would leave the ${params.publish_dir_mode}s to the downloaded reads broken")
     }
 }
 
@@ -907,11 +907,38 @@ def toolLibraryStrategy(tool) {
 }
 
 //
-// Whether the downloads are paced by the profiling (--sra_download_max_parallel auto, TokenGate), rather than limited to
+// The source a run given by its accession (no fastq_1) is downloaded from: sra (SRR, ERR or DRR) or node (OER), null for
+// any other accession (the samplesheet schema allows only these)
+//
+def downloadSource(run_accession) {
+    def accession = run_accession.toString()
+    return accession ==~ /^[SED]RR[0-9]+$/ ? 'sra' : accession ==~ /^OER[0-9]+$/ ? 'node' : null
+}
+
+//
+// The rows of the samplesheet grouped by sample (downloadUnit: the runs entering the pipeline together), in the order
+// they enter it: the samples with local runs only first (they need no download, and are preprocessed while the others
+// download), then those with SRA runs, then those with NODE runs, a sample going by its slowest source (a sample with
+// a NODE run among local or SRA runs goes with the NODE ones). A stable sort: otherwise in the samplesheet order.
+// [ [ unit, [ rows ] ] ]
+//
+def downloadOrder(rows) {
+    // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
+    def ranks = [local: 0, sra: 1, node: 2]
+    return rows
+        .groupBy { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> downloadUnit(meta, run_accession) }
+        .collect { unit, unit_rows -> [unit, unit_rows] }
+        .sort { _unit, unit_rows ->
+            unit_rows.collect { _meta, run_accession, _instrument_platform, fastq_1, _fastq_2 -> ranks[fastq_1 ? 'local' : downloadSource(run_accession)] }.max()
+        }
+}
+
+//
+// Whether the downloads are paced by the profiling (--download_max_parallel auto, TokenGate), rather than limited to
 // a number at a time
 //
 def autoDownloads() {
-    return params.sra_download_max_parallel.toString() == 'auto'
+    return params.download_max_parallel.toString() == 'auto'
 }
 
 //

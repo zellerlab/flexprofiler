@@ -78,6 +78,8 @@ nextflow run zellerlab/flexprofiler \
 > [!WARNING]
 > Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/usage/getting_started/configuration#custom-configuration-files).
 
+Runs can also be given by their accession instead of their FASTQ files, to be downloaded by the pipeline (`--download_reads`) from the SRA or NODE: see the [supported download sources](docs/downloads.md).
+
 For more details and further functionality, please refer to the [usage documentation](docs/usage.md) and the [parameter documentation](docs/parameters.md).
 
 

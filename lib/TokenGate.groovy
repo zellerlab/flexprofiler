@@ -1,5 +1,5 @@
 //
-// The gate of the auto downloads (--sra_download_max_parallel auto): the runs of the samplesheet enter the pipeline as
+// The gate of the auto downloads (--download_max_parallel auto): the runs of the samplesheet enter the pipeline as
 // long as tokens are free, and a sample gives its tokens back once it has been preprocessed (after run merging and
 // PathSeq-T2T, when its reads are ready for profiling), so that at most about `tokens` runs are between the start of
 // their download and the end of their preprocessing. A sample (the runs merged together: the sample and library
@@ -12,7 +12,7 @@
 //
 
 class TokenGate {
-    // the runs, one channel item each, as the samplesheet rows given to SRA_DOWNLOAD
+    // the runs, one channel item each, as the samplesheet rows given to READ_DOWNLOAD
     private final groovyx.gpars.dataflow.DataflowQueue queue = new groovyx.gpars.dataflow.DataflowQueue()
     // the samples not yet entered, in the samplesheet order: [ key, [ rows ] ]
     private final ArrayDeque waiting = new ArrayDeque()

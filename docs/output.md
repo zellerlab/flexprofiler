@@ -11,7 +11,7 @@ The directories listed below will be created in the results directory after the 
 The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes data using the following steps:
 
 - [UNTAR](#untar) - Optionally saved decompressed input databases
-- [SRA download](#sra-download) - Optionally saved reads of the runs downloaded from the SRA
+- [Downloaded reads](#downloaded-reads) - Optionally saved reads of the runs downloaded from the SRA or NODE
 - [BBMap repair](#bbmap-repair) - Optional repair of the order of paired-end reads
 - [Falco or FastQC](#fastqc-or-falco) - QC of the raw reads and of the reads given to the profilers
 - [fastp](#fastp) - Adapter trimming for Illumina data
@@ -50,21 +50,22 @@ untar is used in zellerlab/flexprofiler to decompress various input files ending
 
 This directory will only be present if `--save_untarred_databases` is supplied. The contained directories can be useful for moving the decompressed directories to a central 'cache' location allowing users to re-use the same databases. This is useful to save unnecessary computational time of decompressing the archives on every run.
 
-### SRA download
+### Downloaded reads
 
-The reads of the runs of the samplesheet given by their SRA accession (see [Runs downloaded from the SRA](usage.md#runs-downloaded-from-the-sra)).
+The reads of the runs of the samplesheet given by their SRA or NODE accession (see [Runs downloaded from the SRA or NODE](usage.md#runs-downloaded-from-the-sra-or-node)).
 
 <details markdown="1">
 <summary>Output files</summary>
 
-- `sra_download/<sample>/`
-  - `<run_accession>_{1,2}.fastq.gz`: the reads of a paired-end run, or `<run_accession>.fastq.gz` of a single-end run, as fasterq-dump wrote them
-  - `<run_accession>.fasterq-dump.log`: the log of fasterq-dump, with the numbers of spots and reads, and of the unpaired reads dropped
+- `downloaded_reads/<sample>/`
+  - `<run_accession>_{1,2}.fastq.gz`: the reads of a paired-end run, or `<run_accession>.fastq.gz` of a single-end run, as fasterq-dump wrote them (SRA) or as downloaded, gzipped if they were not (NODE)
+  - `<run_accession>.fasterq-dump.log` (SRA): the log of fasterq-dump, with the numbers of spots and reads, and of the unpaired reads dropped
+  - `<run_accession>.node_files.tsv` (NODE): the files downloaded, with their original names, NODE data accessions, sizes and md5, and whether they were gzipped by the pipeline
   - `samplesheet.csv`: the downloaded runs of the sample, with the absolute paths of their saved reads, to run the pipeline on them again without downloading
 
 </details>
 
-This directory is only present with `--save_sra_fastqs`.
+This directory is only present with `--save_downloaded_fastqs`.
 
 ### BBMap repair
 

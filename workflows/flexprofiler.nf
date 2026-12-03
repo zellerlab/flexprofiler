@@ -20,7 +20,7 @@ include { SHORTREAD_PREPROCESSING       } from '../subworkflows/local/shortread_
 include { LONGREAD_PREPROCESSING        } from '../subworkflows/local/longread_preprocessing'
 include { WGS_PREPROCESSING             } from '../subworkflows/local/wgs_preprocessing'
 include { AMPLICON_PREPROCESSING        } from '../subworkflows/local/amplicon_preprocessing'
-include { SRA_DOWNLOAD                  } from '../subworkflows/local/sra_download'
+include { READ_DOWNLOAD                 } from '../subworkflows/local/read_download'
 include { RUN_MERGING                   } from '../subworkflows/local/run_merging'
 include { PATHSEQ_T2T                   } from '../subworkflows/local/pathseq_t2t'
 include { PROFILING                     } from '../subworkflows/local/profiling'
@@ -35,6 +35,7 @@ include { readCountLabel                } from '../subworkflows/local/utils_zell
 include { autoDownloads                 } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 include { downloadUnit                  } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 include { downloadTokens                } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
+include { downloadOrder                 } from '../subworkflows/local/utils_zellerlab_flexprofiler_pipeline'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -84,35 +85,34 @@ workflow FLEXPROFILER {
     ch_pathseq_host_dir = params.pathseq_t2t ? file(params.pathseq_host_dir, checkIfExists: true) : []
     ch_pathseq_decoys_bed = params.pathseq_t2t && params.pathseq_decoys_bed ? file(params.pathseq_decoys_bed, checkIfExists: true) : []
 
-    // --sra_download_max_parallel auto: the runs enter the pipeline through TokenGate, as long as tokens are free (one per
+    // --download_max_parallel auto: the runs enter the pipeline through TokenGate, as long as tokens are free (one per
     // run in it, from the start of its download to the end of the preprocessing of its sample: downloadTokens), all the
     // runs of a sample (downloadUnit) together, in the samplesheet order; a sample gives its tokens back once its reads
     // are ready for profiling (below, after PATHSEQ_T2T). Otherwise all the runs enter at once, the downloads being
-    // limited to --sra_download_max_parallel at a time (maxForks)
+    // limited to --download_max_parallel at a time (maxForks, per source). In both cases the samples enter local
+    // first, then SRA, then NODE, otherwise in the samplesheet order (downloadOrder)
     def gate = autoDownloads() ? new TokenGate(downloadTokens()) : null
     if (autoDownloads()) {
         log.info("[zellerlab/flexprofiler] auto downloads: at most about ${downloadTokens()} runs between the start of their download and the end of their preprocessing")
         samplesheet
             .toList()
             .subscribe { rows ->
-                gate.start(
-                    rows
-                        .groupBy { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> downloadUnit(meta, run_accession) }
-                        .collect { unit, unit_rows -> [unit, unit_rows] }
-                )
+                gate.start(downloadOrder(rows))
             }
         ch_samplesheet_gated = gate.channel()
     }
     else {
         ch_samplesheet_gated = samplesheet
+            .toList()
+            .flatMap { rows -> downloadOrder(rows).collectMany { _unit, unit_rows -> unit_rows } }
     }
 
-    // the reads of the runs given by their SRA accession (no fastq_1) are downloaded first; the other rows pass
-    SRA_DOWNLOAD(ch_samplesheet_gated)
+    // the reads of the runs given by their SRA or NODE accession (no fastq_1) are downloaded first; the other rows pass
+    READ_DOWNLOAD(ch_samplesheet_gated)
 
     // Separate channels for paired-end and single-end short-read FASTQ, and PacBio FASTQ (the samplesheet is validated in
     // PIPELINE_INITIALISATION: only ILLUMINA, and PACBIO_SMRT single-end AMPLICON runs)
-    ch_input = SRA_DOWNLOAD.out.samplesheet
+    ch_input = READ_DOWNLOAD.out.samplesheet
         .map { meta, run_accession, instrument_platform, fastq_1, fastq_2 ->
             meta.run_accession = run_accession
             meta.instrument_platform = instrument_platform
@@ -268,7 +268,7 @@ workflow FLEXPROFILER {
 
     PROFILING(ch_reads_runmerged, ch_singletons, PATHSEQ_T2T.out.units, ch_final_dbs)
 
-    // --sra_download_max_parallel auto: a sample gives its tokens back once its reads are ready for profiling, after run
+    // --download_max_parallel auto: a sample gives its tokens back once its reads are ready for profiling, after run
     // merging and PATHSEQ_T2T (one item per sample, with or without --pathseq_t2t)
     if (autoDownloads()) {
         PATHSEQ_T2T.out.units.subscribe { meta, _has_reads, _has_singletons -> gate.done(downloadUnit(meta, meta.run_accession)) }
@@ -383,7 +383,7 @@ workflow FLEXPROFILER {
     multiqc_report = MULTIQC_REPORTING.out.report // channel: /path/to/multiqc_report.html
     // the files to publish of all the stages, for the output block of main.nf: [ file, target ] (publishFiles)
     published      = ch_databases_published.mix(
-        SRA_DOWNLOAD.out.published,
+        READ_DOWNLOAD.out.published,
         ch_repair_published,
         SHORTREAD_PREPROCESSING.out.published,
         LONGREAD_PREPROCESSING.out.published,

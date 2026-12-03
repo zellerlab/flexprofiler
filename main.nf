@@ -58,12 +58,12 @@ params {
     validate_params:                 Boolean
     databases:                       String?
     save_untarred_databases:         Boolean
-    download_sra:                    Boolean
+    download_reads:                  Boolean
     sra_lite:                        Boolean
     sra_download_streams:            Integer
     // a number, or auto: Object, as a number given in a params file is an Integer, and on the command line a String
-    sra_download_max_parallel:       Object
-    save_sra_fastqs:                 Boolean
+    download_max_parallel:           Object
+    save_downloaded_fastqs:          Boolean
     perform_repair_pe_order:         Boolean
     skip_preprocessing_qc:           Boolean
     skip_postprocessing_qc:          Boolean
