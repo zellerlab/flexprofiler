@@ -797,7 +797,7 @@ def validateRunMerging(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     // With pair merging, paired-end reads become single-end before run merging, so endedness can differ: with
     // --shortread_qc_mergepairs, and for amplicon reads unless --amplicon_pair_handling is none. The endedness of the
-    // runs downloaded from the SRA or NODE (no fastq_1) is known only once they are downloaded: it is left out here, and
+    // runs downloaded (no fastq_1) is known only once they are downloaded: it is left out here, and
     // READ_DOWNLOAD checks all the runs again with their downloaded reads
     def pairs_merged = params.perform_shortread_qc && params.shortread_qc_mergepairs
     // the WGS and AMPLICON runs of a sample are merged separately
@@ -822,7 +822,7 @@ def validateRunMerging(rows) {
 }
 
 //
-// Validate the runs downloaded from the SRA or NODE (no fastq_1, run_accession their accession: the schema checks it): only
+// Validate the runs downloaded from the SRA, NODE or the GSA (no fastq_1, run_accession their accession: the schema checks it): only
 // with --download_reads, each accession at most once, and, when their FASTQ files are published (--save_downloaded_fastqs) by a dataset processed in
 // batches, whose task directories are deleted once done (--large_scale), a publishing mode that copies them
 //
@@ -831,7 +831,7 @@ def validateReadDownloads(rows) {
     def downloaded = rows.findAll { _meta, _run_accession, _instrument_platform, fastq_1, _fastq_2 -> !fastq_1 }
     if (downloaded && !params.download_reads) {
         def listed = downloaded.take(5).collect { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> "${meta.id} ${run_accession}" }
-        error("[zellerlab/flexprofiler] ERROR: ${downloaded.size()} runs of the samplesheet have no fastq_1, e.g. ${listed.join(', ')}: give their FASTQ files, or --download_reads to download their reads from the SRA or NODE (run_accession being their accession)")
+        error("[zellerlab/flexprofiler] ERROR: ${downloaded.size()} runs of the samplesheet have no fastq_1, e.g. ${listed.join(', ')}: give their FASTQ files, or --download_reads to download their reads from the SRA, NODE or the GSA (run_accession being their accession)")
     }
     def repeated = downloaded
         .groupBy { _meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> run_accession }
@@ -907,24 +907,24 @@ def toolLibraryStrategy(tool) {
 }
 
 //
-// The source a run given by its accession (no fastq_1) is downloaded from: sra (SRR, ERR or DRR) or node (OER), null for
-// any other accession (the samplesheet schema allows only these)
+// The source a run given by its accession (no fastq_1) is downloaded from: sra (SRR, ERR or DRR), node (OER) or gsa (CRR), null
+// for any other accession (the samplesheet schema allows only these)
 //
 def downloadSource(run_accession) {
     def accession = run_accession.toString()
-    return accession ==~ /^[SED]RR[0-9]+$/ ? 'sra' : accession ==~ /^OER[0-9]+$/ ? 'node' : null
+    return accession ==~ /^[SED]RR[0-9]+$/ ? 'sra' : accession ==~ /^OER[0-9]+$/ ? 'node' : accession ==~ /^CRR[0-9]+$/ ? 'gsa' : null
 }
 
 //
 // The rows of the samplesheet grouped by sample (downloadUnit: the runs entering the pipeline together), in the order
 // they enter it: the samples with local runs only first (they need no download, and are preprocessed while the others
-// download), then those with SRA runs, then those with NODE runs, a sample going by its slowest source (a sample with
-// a NODE run among local or SRA runs goes with the NODE ones). A stable sort: otherwise in the samplesheet order.
+// download), then those with SRA runs, then those with NODE runs, then those with GSA runs, a sample going by its slowest
+// source (a sample with a NODE run among local or SRA runs goes with the NODE ones). A stable sort: otherwise in the samplesheet order.
 // [ [ unit, [ rows ] ] ]
 //
 def downloadOrder(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
-    def ranks = [local: 0, sra: 1, node: 2]
+    def ranks = [local: 0, sra: 1, node: 2, gsa: 3]
     return rows
         .groupBy { meta, run_accession, _instrument_platform, _fastq_1, _fastq_2 -> downloadUnit(meta, run_accession) }
         .collect { unit, unit_rows -> [unit, unit_rows] }

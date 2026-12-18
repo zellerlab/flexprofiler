@@ -90,7 +90,7 @@ workflow FLEXPROFILER {
     // runs of a sample (downloadUnit) together, in the samplesheet order; a sample gives its tokens back once its reads
     // are ready for profiling (below, after PATHSEQ_T2T). Otherwise all the runs enter at once, the downloads being
     // limited to --download_max_parallel at a time (maxForks, per source). In both cases the samples enter local
-    // first, then SRA, then NODE, otherwise in the samplesheet order (downloadOrder)
+    // first, then SRA, then NODE, then GSA, otherwise in the samplesheet order (downloadOrder)
     def gate = autoDownloads() ? new TokenGate(downloadTokens()) : null
     if (autoDownloads()) {
         log.info("[zellerlab/flexprofiler] auto downloads: at most about ${downloadTokens()} runs between the start of their download and the end of their preprocessing")
@@ -107,11 +107,11 @@ workflow FLEXPROFILER {
             .flatMap { rows -> downloadOrder(rows).collectMany { _unit, unit_rows -> unit_rows } }
     }
 
-    // the reads of the runs given by their SRA or NODE accession (no fastq_1) are downloaded first; the other rows pass
+    // the reads of the runs given by their SRA, NODE or GSA accession (no fastq_1) are downloaded first; the other rows pass
     READ_DOWNLOAD(ch_samplesheet_gated)
 
     // Separate channels for paired-end and single-end short-read FASTQ, and PacBio FASTQ (the samplesheet is validated in
-    // PIPELINE_INITIALISATION: only ILLUMINA, and PACBIO_SMRT single-end AMPLICON runs)
+    // PIPELINE_INITIALISATION: the short-read platforms, and PACBIO_SMRT single-end AMPLICON runs)
     ch_input = READ_DOWNLOAD.out.samplesheet
         .map { meta, run_accession, instrument_platform, fastq_1, fastq_2 ->
             meta.run_accession = run_accession

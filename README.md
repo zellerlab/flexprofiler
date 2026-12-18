@@ -20,7 +20,7 @@ We plan to contribute to **nf-core** modules or other components of more general
 
 1. Optional repair of the order of PE reads ([BBMap repair](https://github.com/BioInfoTools/BBMap/blob/master/sh/repair.sh))
 2. Read pre-processing
-   - Short reads (Illumina): adapter clipping and merging with [fastp](https://github.com/OpenGene/fastp)
+   - Short reads (Illumina, BGISEQ, DNBSEQ, Complete Genomics, Ion Torrent, 454): adapter clipping and merging with [fastp](https://github.com/OpenGene/fastp)
    - Long reads (PacBio, `AMPLICON` runs only): quality filtering with [vsearch](https://doi.org/10.7717/peerj.2584) and [BBDuk](https://jgi.doe.gov/data-and-tools/software-tools/bbtools/)
    - Shotgun (`WGS`) runs: host-read removal with [Bowtie2](http://bowtie-bio.sourceforge.net/bowtie2/)
    - Or, for low-biomass human samples, after run merging, the stringent host filtering of [PathSeq-T2T](docs/pathseq_t2t.md) ([Dohlman et al. 2026](https://doi.org/10.1016/j.cell.2026.04.015)): alignment to GRCh38 (bwa, or STAR for RNA-seq), [GATK PathSeq](https://doi.org/10.1093/bioinformatics/bty501) filters, and alignment to T2T-CHM13 (`--pathseq_t2t`)
@@ -78,7 +78,7 @@ nextflow run zellerlab/flexprofiler \
 > [!WARNING]
 > Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/usage/getting_started/configuration#custom-configuration-files).
 
-Runs can also be given by their accession instead of their FASTQ files, to be downloaded by the pipeline (`--download_reads`) from the SRA or NODE: see the [supported download sources](docs/downloads.md).
+Runs can also be given by their accession instead of their FASTQ files, to be downloaded by the pipeline (`--download_reads`) from the SRA, NODE or the GSA: see the [supported download sources](docs/downloads.md).
 
 For more details and further functionality, please refer to the [usage documentation](docs/usage.md) and the [parameter documentation](docs/parameters.md).
 

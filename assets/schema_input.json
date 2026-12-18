@@ -16,12 +16,12 @@
             "run_accession": {
                 "type": ["string", "integer"],
                 "pattern": "^[^\\s]+$",
-                "errorMessage": "Run accession must be provided and cannot contain spaces. Without fastq_1, it must be the accession of a run whose reads are downloaded: SRA (SRR, ERR or DRR followed by digits) or NODE (OER followed by digits)."
+                "errorMessage": "Run accession must be provided and cannot contain spaces. Without fastq_1, it must be the accession of a run whose reads are downloaded: SRA (SRR, ERR or DRR followed by digits), NODE (OER followed by digits) or GSA (CRR followed by digits)."
             },
             "instrument_platform": {
                 "type": "string",
-                "enum": ["ILLUMINA", "PACBIO_SMRT"],
-                "errorMessage": "Sequencing platform must be ILLUMINA or PACBIO_SMRT (ENA controlled vocabulary): the other platforms are not supported."
+                "enum": ["ILLUMINA", "BGISEQ", "DNBSEQ", "COMPLETE_GENOMICS", "ION_TORRENT", "LS454", "PACBIO_SMRT"],
+                "errorMessage": "Sequencing platform must be ILLUMINA, BGISEQ, DNBSEQ, COMPLETE_GENOMICS, ION_TORRENT, LS454 (short reads) or PACBIO_SMRT (ENA controlled vocabulary): the other platforms, e.g. OXFORD_NANOPORE, are not supported."
             },
             "library_strategy": {
                 "type": "string",
@@ -35,7 +35,7 @@
                 "exists": true,
                 "format": "file-path",
                 "pattern": "^\\S+\\.f(ast)?q\\.gz$",
-                "errorMessage": "Gzipped FastQ file for reads 1 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. It can be left empty to download the reads of the run, run_accession being then its accession: of the SRA (SRR, ERR or DRR followed by digits) or of NODE (OER followed by digits)."
+                "errorMessage": "Gzipped FastQ file for reads 1 cannot contain spaces and must have extension '.fq.gz' or '.fastq.gz'. It can be left empty to download the reads of the run, run_accession being then its accession: of the SRA (SRR, ERR or DRR followed by digits), of NODE (OER followed by digits) or of the GSA (CRR followed by digits)."
             },
             "fastq_2": {
                 "type": "string",
@@ -58,8 +58,8 @@
                 "properties": {
                     "run_accession": {
                         "type": "string",
-                        "pattern": "^([SED]RR|OER)[0-9]+$",
-                        "errorMessage": "Without fastq_1, run_accession must be the accession of a run whose reads are downloaded: of the SRA (SRR, ERR or DRR followed by digits) or of NODE (OER followed by digits)."
+                        "pattern": "^([SEDC]RR|OER)[0-9]+$",
+                        "errorMessage": "Without fastq_1, run_accession must be the accession of a run whose reads are downloaded: of the SRA (SRR, ERR or DRR followed by digits), of NODE (OER followed by digits) or of the GSA (CRR followed by digits)."
                     }
                 }
             }

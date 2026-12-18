@@ -6,7 +6,7 @@ zellerlab/flexprofiler is a pipeline for highly-parallelised taxonomic and funct
 In addition to multiple classification and profiling tools, at the same time it allows you to performing taxonomic classification and profiling across multiple databases and settings per tool, as well as produces standardised output tables to allow immediate cross comparison of results between tools.
 
 > [!NOTE]
-> Only short-read ILLUMINA FASTQ, and PACBIO_SMRT FASTQ of AMPLICON runs, can be profiled at present: the samplesheets with other inputs (other platforms, or PACBIO_SMRT runs that are not AMPLICON, e.g. WGS, the default `library_strategy`) fail validation, and the pipeline does not start.
+> Only short-read FASTQ (ILLUMINA, BGISEQ, DNBSEQ, COMPLETE_GENOMICS, ION_TORRENT, LS454), and PACBIO_SMRT FASTQ of AMPLICON runs, can be profiled at present: the samplesheets with other inputs (other platforms, e.g. OXFORD_NANOPORE, or PACBIO_SMRT runs that are not AMPLICON, e.g. WGS, the default `library_strategy`) fail validation, and the pipeline does not start.
 > Please reach out to Saul if you would need this functionality.
 
 ## General Usage
@@ -92,8 +92,8 @@ This will allow classification optimisation for each data type, and make MultiQC
 | Column                | Description                                                                                                                                                                             |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sample`              | Unique sample name [required].                                                                                                                                                          |
-| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required]. Without `fastq_1`, the accession of the run in the SRA (SRR, ERR or DRR followed by digits) or in NODE (OER followed by digits), whose reads are downloaded (see [Runs downloaded from the SRA or NODE](#runs-downloaded-from-the-sra-or-node)). |
-| `instrument_platform` | Sequencing platform reads generated on, from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=instrument_platform): `ILLUMINA`, or `PACBIO_SMRT` for `AMPLICON` runs only [required]. |
+| `run_accession`       | Run ID or name unique for each (pairs of) file(s) .Can also supply sample name again here, if only a single run was generated [required]. Without `fastq_1`, the accession of the run in the SRA (SRR, ERR or DRR followed by digits) in NODE (OER followed by digits) or in the GSA (CRR followed by digits), whose reads are downloaded (see [Runs downloaded from the SRA, NODE or the GSA](#runs-downloaded-from-the-sra-node-or-the-gsa)). |
+| `instrument_platform` | Sequencing platform reads generated on, from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=instrument_platform): `ILLUMINA`, `BGISEQ`, `DNBSEQ`, `COMPLETE_GENOMICS`, `ION_TORRENT` or `LS454` (short reads), or `PACBIO_SMRT` for `AMPLICON` runs only [required]. |
 | `library_strategy`    | `WGS` (shotgun metagenomics) or `AMPLICON` (e.g. 16S), from the EBI ENA [controlled vocabulary](https://www.ebi.ac.uk/ena/portal/api/controlledVocab?field=library_strategy). Defaults to `WGS` when empty or when the column is missing [optional]. |
 | `fastq_1`             | Path or URL to sequencing reads or for Illumina R1 sequencing reads in FASTQ format. Must be gzipped [required, unless the reads are downloaded: then left empty].         |
 | `fastq_2`             | Path or URL to Illumina R2 sequencing reads in FASTQ format. Must be gzipped. Can be left empty if single end data.                                                                     |
@@ -101,14 +101,15 @@ This will allow classification optimisation for each data type, and make MultiQC
 
 An [example samplesheet](../assets/samplesheet.csv) has been provided with the pipeline.
 
-### Runs downloaded from the SRA or NODE
+### Runs downloaded from the SRA, NODE or the GSA
 
 A run can be given by its accession instead of its FASTQ files, with `--download_reads` (off by default, set by the profile `zellerlab_large_scale`; without it a run without `fastq_1` is an error at startup): with `fastq_1` and `fastq_2` empty, `run_accession` must be the accession of a run whose reads the pipeline downloads before processing them as those of the other runs, from the source the accession names:
 
 - an INSDC run (SRR, ERR or DRR followed by digits, from the SRA, ENA or DDBJ): downloaded from the SRA (see [SRA runs](#sra-runs))
 - a run of [NODE](https://www.biosino.org/node), the National Omics Data Encyclopedia (OER followed by digits, e.g. `OER00373782`, or its short form `OER373782`): its FASTQ files, downloaded from NODE (see [NODE runs](#node-runs))
+- a run of the [GSA](https://ngdc.cncb.ac.cn/gsa/), the Genome Sequence Archive of the CNCB-NGDC (CRR followed by digits, e.g. `CRR1310237`): its FASTQ files, downloaded from the GSA (see [GSA runs](#gsa-runs))
 
-Any other accession is an error at startup. The sources, their servers and their limits are listed in [Download sources](downloads.md). The samples enter the pipeline by the source of their runs, otherwise in the samplesheet order: first those with local runs only (given by their FASTQ files, preprocessed while the others download), then those with SRA runs, then those with NODE runs, a sample going by its slowest source (e.g. a sample with a local and a NODE run goes with the NODE ones). With `--download_max_parallel auto` this delays the NODE downloads until the SRA samples have entered (they can overlap the last SRA downloads); with a number, the limit is per source, so the NODE downloads start at once, alongside the SRA ones. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
+Any other accession is an error at startup. The sources, their servers and their limits are listed in [Download sources](downloads.md). The samples enter the pipeline by the source of their runs, otherwise in the samplesheet order: first those with local runs only (given by their FASTQ files, preprocessed while the others download), then those with SRA runs, then those with NODE runs, then those with GSA runs, a sample going by its slowest source (e.g. a sample with a local and a NODE run goes with the NODE ones). With `--download_max_parallel auto` this delays the NODE and GSA downloads until the SRA samples have entered (they can overlap the last SRA downloads); with a number, the limit is per source, so the NODE and GSA downloads start at once, alongside the SRA ones. Runs given by accession and runs given by their FASTQ files can be in the same samplesheet, and in the same sample:
 
 ```csv title="samplesheet.csv"
 sample,run_accession,instrument_platform,library_strategy,fastq_1,fastq_2
@@ -127,11 +128,15 @@ Each run is downloaded as its SRA file, found with NCBI's locate API, the servic
 - by default the full SRA file, from the AWS Open Data bucket of the SRA, with the original base qualities
 - with `--sra_lite`, the SRA lite file, from NCBI's own server: a third to two thirds of the size, so faster to download and convert, but without the base qualities (every base of a read gets Q30, or Q3 if the read did not pass the filter of the instrument). Quality filtering and trimming then do nothing, and the QC reports of these reads are not meaningful
 
-The file is downloaded by aria2c in `--sra_download_streams` parallel connections (default 8, at most 16, the limit of aria2c per server; 16 in `zellerlab_shark` and `zellerlab_alice`, the fastest that aria2c can open in tests from their compute nodes), resumed and retried when they break or stall, and checked against the size and md5 given by NCBI. With a number, at most `--download_max_parallel` runs are downloaded at a time (from each source: the SRA and NODE), so that the connections open at a time are at most the streams times this. With `--download_max_parallel auto` (the default) the runs instead enter the pipeline as fast as the samples before them are preprocessed: each run takes a token from the start of its download, all the runs of a sample (merged together with `--perform_runmerging`) entering together as soon as one token is free, and the sample gives them back once its reads are ready for profiling (after run merging and PathSeq-T2T). There are as many tokens as the cluster executor's `queueSize` (100 in `zellerlab_shark`, 1000 in `zellerlab_alice`), the jobs that Nextflow keeps in the cluster's queue: the runs beyond them could only wait. The downloads are then not limited to a number at a time, so that they keep up with the rest of the pipeline without downloading far ahead of it. The SRA file is then converted to gzipped FASTQ with `fasterq-dump --split-3 --skip-technical`: the reads of a paired-end run left without their mate are dropped (their number is in the log of fasterq-dump). The compute nodes need access to the internet.
+The file is downloaded by aria2c in `--sra_download_streams` parallel connections (default 8, at most 16, the limit of aria2c per server; 16 in `zellerlab_shark` and `zellerlab_alice`, the fastest that aria2c can open in tests from their compute nodes), resumed and retried when they break or stall, and checked against the size and md5 given by NCBI. With a number, at most `--download_max_parallel` runs are downloaded at a time (from each source: the SRA, NODE and the GSA), so that the connections open at a time are at most the streams times this. With `--download_max_parallel auto` (the default) the runs instead enter the pipeline as fast as the samples before them are preprocessed: each run takes a token from the start of its download, all the runs of a sample (merged together with `--perform_runmerging`) entering together as soon as one token is free, and the sample gives them back once its reads are ready for profiling (after run merging and PathSeq-T2T). There are as many tokens as the cluster executor's `queueSize` (100 in `zellerlab_shark`, 1000 in `zellerlab_alice`), the jobs that Nextflow keeps in the cluster's queue: the runs beyond them could only wait. The downloads are then not limited to a number at a time, so that they keep up with the rest of the pipeline without downloading far ahead of it. The SRA file is then converted to gzipped FASTQ with `fasterq-dump --split-3 --skip-technical`: the reads of a paired-end run left without their mate are dropped (their number is in the log of fasterq-dump). The compute nodes need access to the internet.
 
 #### NODE runs
 
 The public FASTQ files of each run (`.fq` or `.fastq`, gzipped or not) are found with the API of NODE's website, downloaded over HTTPS (`NODE_FETCH`, `bin/node_fetch.sh`), checked against the size and md5 given by NODE, and gzipped if they were not. A run with one FASTQ file is single-end; with two, paired-end, if their names differ only in a 1 and a 2 (e.g. `x.R1.fq.gz` and `x.R2.fq.gz`), the file with the 1 being the first mate. A run that is not found or not public, or with no FASTQ file, more than two, or two that are not named as mates, fails without retries. A file of the right size whose md5 is not the one given by NODE is downloaded again: with the same md5 twice it is the file as NODE serves it, kept with a warning and listed in `downloaded_reads/node_md5_mismatches.tsv` (sample, run, file, NODE data accession, size, the md5 given by NODE and the md5 downloaded; only if there are any); with another md5, the download fails and is retried. NODE's server does not serve parts of a file, so each file is downloaded in one connection (`--sra_download_streams` does not apply), and a broken download starts again from the beginning; the speed is low from Europe (0.3-3 MB/s per file in a test), so more runs in parallel (`--download_max_parallel`) make up for it. The reads are named as those of the SRA runs, `<run_accession>_{1,2}.fastq.gz` or `<run_accession>.fastq.gz`, with `run_accession` as given in the samplesheet, and `<run_accession>.node_files.tsv` lists the original names, NODE data accessions (OED), md5 given by NODE and md5 downloaded of the files.
+
+#### GSA runs
+
+The FASTQ files of each run (`.fastq.gz` or `.fq.gz`) are found in the `md5sum.txt` of its project (CRA, found with the search of the GSA's website) on the GSA's download server, downloaded over HTTPS (`GSA_FETCH`, `bin/gsa_fetch.sh`) by aria2c in 8 parallel connections per file (`ext.args`, below), resumed and retried when they break or stall, and checked against their md5: with another md5, the download fails and is retried. A run with one FASTQ file is single-end; with two, paired-end, named as the GSA does (`_f1` or `_r1` or `_1`, and `_r2` or `_2`). A run that is not found or not public, or whose files are not gzipped FASTQ (e.g. BAM or FASTA), fails without retries. The GSA is slow from Europe and refuses connections at times. The reads are named as those of the SRA runs, and `<run_accession>.gsa_files.tsv` lists the original names, project, sizes and md5 of the files.
 
 #### Saving the downloaded reads
 
@@ -156,6 +161,9 @@ process {
     }
     withName: NODE_FETCH {
         ext.args = '--retries 50'
+    }
+    withName: GSA_FETCH {
+        ext.args = '--streams 16 --retries 50'
     }
 }
 ```
@@ -315,6 +323,7 @@ It is highly recommended to run this on raw reads to remove artifacts from seque
 If you have public data, normally these should have been corrected for, however you should still check that these steps have indeed been already performed.
 
 The short reads are preprocessed with [`fastp`](https://github.com/OpenGene/fastp).
+The single-end 454 reads (`LS454`) are also trimmed at their end (`--cut_tail`, up to the first window of 10 bases of mean quality 20): those of the SRA have the low-quality tail, full of Ns, that the 454 software clips, for which fastp would discard whole reads.
 
 For adapter clipping, you can either rely on the default adapter sequences of fastp, or supply your own adapters (`--shortread_qc_adapter1` and `--shortread_qc_adapter2`)
 By default, paired-end merging is not activated.

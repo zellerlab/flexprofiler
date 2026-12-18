@@ -11,11 +11,11 @@ The directories listed below will be created in the results directory after the 
 The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes data using the following steps:
 
 - [UNTAR](#untar) - Optionally saved decompressed input databases
-- [Downloaded reads](#downloaded-reads) - Optionally saved reads of the runs downloaded from the SRA or NODE
+- [Downloaded reads](#downloaded-reads) - Optionally saved reads of the runs downloaded from the SRA, NODE or the GSA
 - [BBMap repair](#bbmap-repair) - Optional repair of the order of paired-end reads
 - [Falco or FastQC](#fastqc-or-falco) - QC of the raw reads and of the reads given to the profilers
-- [fastp](#fastp) - Adapter trimming for Illumina data
-- [Bowtie2](#bowtie2) - Host removal for Illumina reads
+- [fastp](#fastp) - Adapter trimming for short reads
+- [Bowtie2](#bowtie2) - Host removal for short reads
 - [Amplicon primers](#amplicon-primers) - Primer detection (PIMENTO), orientation of the long reads and primer trimming (cutadapt) of the amplicon reads
 - [PacBio QC](#pacbio-qc) - Quality filtering of the PacBio amplicon reads
 - [Amplicon pair handling](#amplicon-pair-handling) - Merging (or joining) of the read pairs of the amplicon reads
@@ -52,15 +52,16 @@ This directory will only be present if `--save_untarred_databases` is supplied. 
 
 ### Downloaded reads
 
-The reads of the runs of the samplesheet given by their SRA or NODE accession (see [Runs downloaded from the SRA or NODE](usage.md#runs-downloaded-from-the-sra-or-node)).
+The reads of the runs of the samplesheet given by their SRA, NODE or GSA accession (see [Runs downloaded from the SRA, NODE or the GSA](usage.md#runs-downloaded-from-the-sra-node-or-the-gsa)).
 
 <details markdown="1">
 <summary>Output files</summary>
 
 - `downloaded_reads/<sample>/`
-  - `<run_accession>_{1,2}.fastq.gz`: the reads of a paired-end run, or `<run_accession>.fastq.gz` of a single-end run, as fasterq-dump wrote them (SRA) or as downloaded, gzipped if they were not (NODE)
+  - `<run_accession>_{1,2}.fastq.gz`: the reads of a paired-end run, or `<run_accession>.fastq.gz` of a single-end run, as fasterq-dump wrote them (SRA) or as downloaded, gzipped if they were not (NODE), or as downloaded (GSA)
   - `<run_accession>.fasterq-dump.log` (SRA): the log of fasterq-dump, with the numbers of spots and reads, and of the unpaired reads dropped
   - `<run_accession>.node_files.tsv` (NODE): the files downloaded, with their original names, NODE data accessions, sizes, the md5 given by NODE and the md5 downloaded, and whether they were gzipped by the pipeline
+  - `<run_accession>.gsa_files.tsv` (GSA): the files downloaded, with their original names, GSA projects, sizes and md5
   - `samplesheet.csv`: the downloaded runs of the sample, with the absolute paths of their saved reads, to run the pipeline on them again without downloading
 
 </details>
