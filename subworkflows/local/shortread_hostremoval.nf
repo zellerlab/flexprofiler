@@ -54,8 +54,17 @@ workflow SHORTREAD_HOSTREMOVAL {
     ch_unmapped_mates = ch_unmapped.mate
         .map { meta, fastq -> [meta.findAll { key, _value -> key != 'mate' } + [single_end: false], meta.mate, fastq] }
         // grouped by the whole meta, which is the same for the two mates once mate is removed. An incomplete group (a
-        // field of the meta differing between the mates) is an error, rather than dropped silently by groupTuple
+        // field of the meta differing between the mates) is an error, rather than dropped silently by groupTuple. With
+        // --large_scale, where a task that fails is left out, the sample is left out: its batch is recorded as done only if
+        // one of its tasks did fail (recordLargeScaleRun)
         .groupTuple(by: 0, size: 2, remainder: true)
+        .filter { meta, mates, _fastqs ->
+            def left_out = mates.size() < 2 && params.large_scale
+            if (left_out) {
+                log.warn("[zellerlab/flexprofiler] host removal: ${meta.id} ${meta.run_accession} is left out, as only its mate ${mates.join(', ')} was aligned")
+            }
+            !left_out
+        }
         .map { meta, mates, fastqs ->
             // the mates are in the order in which they arrived
             if (mates.toSet() != [1, 2].toSet()) {

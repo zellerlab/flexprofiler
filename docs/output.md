@@ -523,6 +523,9 @@ With `--large_scale`, the runs of the batches make no table: the run after the l
   - `batches/<batch>.json`: the record of a batch done, written when the run processing it succeeds: the output directory, the samples of the batch, and the name, session and end of the run.
   - `batches/<batch>.traces`: the traces of the runs that processed the batch, with their work directory, one per line (written when each run starts), whose task directories are deleted once the batch is done; `batches/<batch>.cleaned` records that they were.
   - `aggregated.json`: written when the tables of all the samples are made, by the run after the last batch (removed when a batch is processed again).
+- `failed_samples/` (`--large_scale`, only if tasks failed and were left out)
+  - `<batch>.tsv`: the tasks of the batch that failed: `sample`, `task`, `exit` (the exit status) and `log`. These samples are left out of the tables of all the samples (see `--large_scale_max_failed`).
+  - `logs/`: the logs of these tasks.
 
 </details>
 

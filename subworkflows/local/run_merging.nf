@@ -23,8 +23,18 @@ workflow RUN_MERGING {
             // with the number of runs of each sample known, a sample is emitted as soon as its last run is
             // preprocessed, not when all the samples are (which would hold every sample's profiling until every
             // run is preprocessed). remainder: a sample with a run missing is emitted when the channel closes, and
-            // is an error below, rather than merged from part of its runs silently
+            // is left out or an error below, rather than merged from part of its runs silently
             .groupTuple(remainder: true)
+            // left out with --large_scale, where a task that fails is left out, as a sample whose only run failed: its batch
+            // is recorded as done only if one of its tasks did fail (recordLargeScaleRun)
+            .filter { key, run_accessions, _run_reads ->
+                def left_out = run_accessions.size() != key.getGroupSize() && params.large_scale
+                if (left_out) {
+                    def meta = key.getGroupTarget()
+                    log.warn("[zellerlab/flexprofiler] run merging: sample ${meta.id} (${meta.library_strategy}) is left out, as only ${run_accessions.size()} of its ${key.getGroupSize()} runs were preprocessed (${run_accessions.sort().join(', ')})")
+                }
+                !left_out
+            }
             // groupTuple collects the runs in the order in which they finish, so they
             // are sorted to concatenate them always in the same order (the result of
             // mOTUs depends on the order of the reads). The runs are grouped by the meta without run_accession, which

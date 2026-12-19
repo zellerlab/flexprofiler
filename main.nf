@@ -122,6 +122,7 @@ params {
     run_profile_standardisation:     Boolean
     large_scale:                     Boolean
     large_scale_cleanup:             Boolean
+    large_scale_max_failed:          Integer
     large_scale_slurm_resubmit:      Boolean
 }
 
@@ -163,7 +164,10 @@ workflow {
     // WORKFLOW: Run main workflow
     //
     ZELLERLAB_FLEXPROFILER(
-        PIPELINE_INITIALISATION.out.samplesheet,
+        // to aggregate, without the samples left out of their batches
+        large_scale_plan && large_scale_plan.aggregate
+            ? PIPELINE_INITIALISATION.out.samplesheet.filter { row -> row.first().id.toString() in large_scale_plan.samples }
+            : PIPELINE_INITIALISATION.out.samplesheet,
         PIPELINE_INITIALISATION.out.databases,
         large_scale_plan ? large_scale_plan.aggregate : false,
     )

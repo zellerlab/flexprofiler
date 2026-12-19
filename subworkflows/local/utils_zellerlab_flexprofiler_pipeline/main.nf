@@ -400,7 +400,8 @@ def readAggregationManifests(kind, ids) {
 //   --run_profile_standardisation, ends here, once the task directories of the last batch are deleted
 // - with --large_scale_slurm_resubmit, the run that succeeds submits the sbatch script of its job again, for the next
 //   batch (resubmitLargeScaleRun): the script is found here (largeScaleJobScript), before the batch is processed
-// Returns [ aggregate: whether to aggregate, batch: the batch to process (null to aggregate), samples: its samples,
+// Returns [ aggregate: whether to aggregate, batch: the batch to process (null to aggregate), samples: its samples (to
+//   aggregate, those of all the batches but the ones left out of them), failed: the tasks left out, filled during the run,
 //   forced: whether the batch is --processing_batch, resubmit: the script to submit again and its arguments (--large_scale_slurm_resubmit) ]
 //
 def largeScalePlan(input, processing_batch) {
@@ -443,7 +444,13 @@ def largeScalePlan(input, processing_batch) {
     }
     if (batch == null) {
         log.info("--large_scale: all the batches are done: making the tables of all the samples")
-        return [aggregate: true, batch: null, samples: batch_samples.values().flatten().sort(), forced: false, resubmit: resubmit]
+        // the samples left out of their batches (--large_scale_max_failed) are in no table, also if some of their profiles
+        // are published
+        def left_out = done.collectMany { b -> new groovy.json.JsonSlurper().parseText(file("${batches_dir}/${b}.json").text).failed_samples ?: [] }
+        if (left_out) {
+            log.warn("--large_scale: ${left_out.size()} samples that failed are not in the tables: see ${outdir}/failed_samples/")
+        }
+        return [aggregate: true, batch: null, samples: batch_samples.values().flatten().sort() - left_out, failed: largeScaleFailedTasks(), forced: false, resubmit: resubmit]
     }
     log.info("--large_scale: processing batch ${batch} (${batch_samples[batch].size()} samples, ${batch_rows[batch].size()} runs)")
     // the trace of this run, whose task directories are deleted once the batch is done (again, if it was done before);
@@ -458,7 +465,45 @@ def largeScalePlan(input, processing_batch) {
     if (aggregated.exists()) {
         aggregated.delete()
     }
-    return [aggregate: false, batch: batch, samples: batch_samples[batch], forced: forced != null, resubmit: resubmit]
+    return [aggregate: false, batch: batch, samples: batch_samples[batch], failed: largeScaleFailedTasks(), forced: forced != null, resubmit: resubmit]
+}
+
+//
+// --large_scale: the list of the tasks of this run that failed and were left out (errorStrategy ignore), filled as they
+// fail: [ sample (null if the task is of no sample), task, exit, workdir ]
+//
+def largeScaleFailedTasks() {
+    def failed = [].asSynchronized()
+    IgnoredTaskObserver.register(workflow.session, { task, meta ->
+        failed << [sample: meta?.id?.toString(), task: task.processor.name.tokenize(':').last(), exit: task.exitStatus, workdir: task.workDir.toString()]
+    })
+    return failed
+}
+
+//
+// --large_scale: list the tasks left out of a batch in <outdir>/failed_samples/<batch>.tsv, with their logs in logs/, as
+// their task directories are deleted once the batch is done. Replaces the list of an earlier run of the batch
+//
+def writeLargeScaleFailed(plan) {
+    def directory = "${aggregationOutdir()}/failed_samples"
+    def table = file("${directory}/${plan.batch}.tsv")
+    if (!plan.failed) {
+        if (table.exists()) {
+            table.delete()
+        }
+        return
+    }
+    file("${directory}/logs").mkdirs()
+    def lines = plan.failed.collect { entry ->
+        def log_file = file("${entry.workdir}/.command.log")
+        def name = "logs/${entry.sample}_${entry.task}_${file(entry.workdir).name}.log"
+        if (log_file.exists()) {
+            log_file.copyTo("${directory}/${name}")
+        }
+        // the exit status is not known for a task killed by the cluster (Integer.MAX_VALUE)
+        [entry.sample ?: 'NA', entry.task, entry.exit == Integer.MAX_VALUE ? 'NA' : entry.exit, log_file.exists() ? name : 'NA'].join('\t')
+    }
+    table.text = (['sample\ttask\texit\tlog'] + lines.sort()).join('\n') + '\n'
 }
 
 //
@@ -594,8 +639,9 @@ def deleteTaskDir(dir) {
 }
 
 //
-// Record the run of a --large_scale plan that succeeded, with no task left out (PIPELINE_COMPLETION): the batch processed is done
-// (aggregation_inputs/batches/<batch>.json, with the samples it had), or the tables of all the samples are made
+// Record the run of a --large_scale plan that succeeded, with at most --large_scale_max_failed samples left out as their
+// tasks failed (PIPELINE_COMPLETION): the batch processed is done (aggregation_inputs/batches/<batch>.json, with the
+// samples it had, and those left out), or the tables of all the samples are made
 // (aggregation_inputs/aggregated.json). Then, with --large_scale_slurm_resubmit, the next run is submitted if there is
 // one: the next batch, or the tables of all the samples. The record of a batch is read back first as the next run will
 // (largeScaleBatchDone): if it would not be taken as done, the next run would process the same batch again, and the
@@ -607,17 +653,28 @@ def recordLargeScaleRun(plan) {
         return
     }
     def what = plan.aggregate ? 'the tables of all the samples' : "batch ${plan.batch}"
-    // tasks that failed and were left out (errorStrategy ignore, set by the profile zellerlab_large_scale): the run
-    // succeeds without their outputs, which can be one profile of a sample that has the others
-    if (workflow.stats.ignoredCount > 0) {
-        log.error("--large_scale: ${what} NOT recorded as done, and no next run was submitted: ${workflow.stats.ignoredCount} tasks failed and were left out (error_action IGNORE in ${largeScaleTraceFile()}). Run the pipeline again to try them again (it resumes, from the cache), without their samples in the samplesheet if they cannot be processed")
-        return
-    }
     try {
         def outdir = aggregationOutdir()
+        // the samples with tasks that failed and were left out (errorStrategy ignore, set by the profile
+        // zellerlab_large_scale): the run succeeds without their outputs, which can be one profile of a sample that has the
+        // others, so they are left out whole
+        def failed_samples = plan.failed.collect { entry -> entry.sample }.unique().findAll { sample -> sample }.sort()
+        if (!plan.aggregate) {
+            writeLargeScaleFailed(plan)
+        }
+        // not if the tables of all the samples are incomplete, nor with a task of no sample (e.g. an index)
+        def not_per_sample = plan.aggregate || plan.failed.any { entry -> !entry.sample } || plan.failed.size() < workflow.stats.ignoredCount
+        if ((plan.failed || workflow.stats.ignoredCount > 0) && (not_per_sample || failed_samples.size() > params.large_scale_max_failed)) {
+            log.error("--large_scale: ${what} NOT recorded as done, and no next run was submitted: ${plan.failed.size()} tasks failed and were left out (error_action IGNORE in ${largeScaleTraceFile()}), of ${failed_samples.size()} samples (--large_scale_max_failed: ${params.large_scale_max_failed}). Run the pipeline again to try them again (it resumes, from the cache)")
+            return
+        }
+        if (failed_samples) {
+            log.warn("--large_scale: ${failed_samples.size()} samples of batch ${plan.batch} failed and are left out: see ${outdir}/failed_samples/${plan.batch}.tsv")
+        }
         def record = [
             outdir: outdir,
             samples: plan.samples,
+            failed_samples: failed_samples,
             run_name: workflow.runName,
             session_id: workflow.sessionId.toString(),
             completed: java.time.OffsetDateTime.now().toString(),
@@ -629,7 +686,7 @@ def recordLargeScaleRun(plan) {
         }
         // the batch is done only if all the files the aggregation will need are published: once it is recorded, the
         // next run deletes its task directories, and they could no longer be published again
-        def unpublished = largeScaleUnpublished(plan.samples)
+        def unpublished = largeScaleUnpublished(plan.samples - failed_samples)
         if (unpublished) {
             log.error("--large_scale: batch ${plan.batch} is NOT recorded as done, and no next run was submitted: ${unpublished.size()} files listed by its manifests are not in ${outdir}, e.g. ${unpublished.take(5).join(', ')}. Its task directories are kept: fix the publishing, and run the pipeline again (it resumes, from the cache)")
             return
