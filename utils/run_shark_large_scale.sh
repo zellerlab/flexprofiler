@@ -4,7 +4,7 @@
 
 # Run flexprofiler on a large dataset, one processing batch at a time (the profile zellerlab_large_scale, see
 # docs/zellerlab.md "Large datasets processed in batches"). Every run of the samplesheet must have a processing_batch.
-# Each Nextflow run processes the next batch not done (the smallest first), deleting at its start the task directories
+# Each Nextflow run processes the next batch not done (in the order of the samplesheet), deleting at its start the task directories
 # of the batches done before; the run after the last batch makes the tables of all the samples. One run per job: each
 # run that processes a batch submits this script again, as a job that starts once this one has ended successfully
 # (--large_scale_slurm_resubmit), until the tables are made. A run that fails ends the chain: submitting the script again

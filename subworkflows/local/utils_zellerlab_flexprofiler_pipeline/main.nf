@@ -395,21 +395,18 @@ def readAggregationManifests(kind, ids) {
 //   starts, so also those of the runs that failed or were killed). The traces of the earlier runs are complete, unlike
 //   that of the current run, which is why this is done here and not when a run ends. The tasks that prepare a
 //   database or reference, shared by the batches, are kept (largeScaleSharedTask)
-// - the batch processed is --processing_batch if given, else the batch not done with the fewest runs (then by name);
-//   when all the batches are done, the run makes the tables of all the samples instead (AGGREGATE_PUBLISHED)
+// - the batch processed is --processing_batch if given, else the first batch not done, in the order of the samplesheet;
+//   when all the batches are done, the run makes the tables of all the samples instead (AGGREGATE_PUBLISHED), or, without
+//   --run_profile_standardisation, ends here, once the task directories of the last batch are deleted
 // - with --large_scale_slurm_resubmit, the run that succeeds submits the sbatch script of its job again, for the next
 //   batch (resubmitLargeScaleRun): the script is found here (largeScaleJobScript), before the batch is processed
 // Returns [ aggregate: whether to aggregate, batch: the batch to process (null to aggregate), samples: its samples,
-//   forced: whether the batch is --processing_batch, resubmit: the script to submit again (--large_scale_slurm_resubmit) ]
+//   forced: whether the batch is --processing_batch, resubmit: the script to submit again and its arguments (--large_scale_slurm_resubmit) ]
 //
 def largeScalePlan(input, processing_batch) {
     def resubmit = params.large_scale_slurm_resubmit ? largeScaleJobScript() : null
     if (!input || !params.outdir) {
         error("[zellerlab/flexprofiler] ERROR: --large_scale needs --input and --outdir")
-    }
-    // the run after the last batch merges the profiles of all the batches: checked first, before anything is deleted
-    if (!params.run_profile_standardisation) {
-        error("[zellerlab/flexprofiler] ERROR: --large_scale merges the profiles of all the samples once all the batches are done, and needs --run_profile_standardisation: please set it (the profile zellerlab_large_scale does, unless --run_profile_standardisation false is given)")
     }
     def rows = samplesheetToList(input, "assets/schema_input.json").collect { row -> samplesheetRow(row) }
     def without_batch = rows.findAll { row -> row.processing_batch == null }
@@ -435,11 +432,15 @@ def largeScalePlan(input, processing_batch) {
     if (params.large_scale_cleanup) {
         done.findAll { b -> b != forced }.each { b -> cleanupLargeScaleBatch(batches_dir, b) }
     }
-    def pending = batch_samples.keySet().findAll { b -> !(b in done) }
-        .sort { a, b -> batch_rows[a].size() <=> batch_rows[b].size() ?: a <=> b }
+    // in the order of the samplesheet, kept by groupBy
+    def pending = batch_rows.keySet().toList().findAll { b -> !(b in done) }
     def batch = forced ?: (pending ? pending.first() : null)
 
     log.info("--large_scale: ${batch_samples.size()} processing batches, ${done.size()} done${done ? " (${done.join(', ')})" : ''}, ${pending.size()} to do${pending ? " (${pending.join(', ')})" : ''}")
+    if (batch == null && !params.run_profile_standardisation) {
+        log.info("--large_scale: all the batches are done: nothing left to do (no tables of all the samples, without --run_profile_standardisation)")
+        System.exit(0)
+    }
     if (batch == null) {
         log.info("--large_scale: all the batches are done: making the tables of all the samples")
         return [aggregate: true, batch: null, samples: batch_samples.values().flatten().sort(), forced: false, resubmit: resubmit]
@@ -593,7 +594,7 @@ def deleteTaskDir(dir) {
 }
 
 //
-// Record the run of a --large_scale plan that succeeded (PIPELINE_COMPLETION): the batch processed is done
+// Record the run of a --large_scale plan that succeeded, with no task left out (PIPELINE_COMPLETION): the batch processed is done
 // (aggregation_inputs/batches/<batch>.json, with the samples it had), or the tables of all the samples are made
 // (aggregation_inputs/aggregated.json). Then, with --large_scale_slurm_resubmit, the next run is submitted if there is
 // one: the next batch, or the tables of all the samples. The record of a batch is read back first as the next run will
@@ -606,6 +607,12 @@ def recordLargeScaleRun(plan) {
         return
     }
     def what = plan.aggregate ? 'the tables of all the samples' : "batch ${plan.batch}"
+    // tasks that failed and were left out (errorStrategy ignore, set by the profile zellerlab_large_scale): the run
+    // succeeds without their outputs, which can be one profile of a sample that has the others
+    if (workflow.stats.ignoredCount > 0) {
+        log.error("--large_scale: ${what} NOT recorded as done, and no next run was submitted: ${workflow.stats.ignoredCount} tasks failed and were left out (error_action IGNORE in ${largeScaleTraceFile()}). Run the pipeline again to try them again (it resumes, from the cache), without their samples in the samplesheet if they cannot be processed")
+        return
+    }
     try {
         def outdir = aggregationOutdir()
         def record = [
@@ -634,7 +641,7 @@ def recordLargeScaleRun(plan) {
             log.error("--large_scale: batch ${plan.batch} was recorded (${batches_dir}/${plan.batch}.json), but its record is not read back as done: the next run would process it again. No next run submitted: please report this as a bug")
             return
         }
-        log.info("--large_scale: batch ${plan.batch} is done: run the pipeline again for the next batch, or the tables of all the samples once all the batches are done")
+        log.info("--large_scale: batch ${plan.batch} is done: run the pipeline again for the next batch${params.run_profile_standardisation ? ', or the tables of all the samples once all the batches are done' : ', until nothing is left to do'}")
         // a batch given with --processing_batch is processed in every run: running again would not move on
         if (plan.resubmit && !plan.forced) {
             resubmitLargeScaleRun(plan.resubmit)
@@ -662,8 +669,9 @@ def largeScaleUnpublished(samples) {
 }
 
 //
-// --large_scale_slurm_resubmit: the sbatch script of the SLURM job running the pipeline (the Command of the job, an absolute
-// path, as given to sbatch). An error if the executor is not slurm, if not run in a SLURM job, or if the script is not
+// --large_scale_slurm_resubmit: the sbatch script of the SLURM job running the pipeline, and its arguments (the Command of
+// the job: the absolute path of the script and the arguments given to sbatch, separated by spaces, so an argument with
+// spaces would be split): [ script, arguments... ]. An error if the executor is not slurm, if not run in a SLURM job, or if the script is not
 // found
 //
 def largeScaleJobScript() {
@@ -685,13 +693,15 @@ def largeScaleJobScript() {
     catch (Exception e) {
         error("[zellerlab/flexprofiler] ERROR: --large_scale_slurm_resubmit: `${command.join(' ')}` failed: ${e.message}")
     }
-    def matcher = output =~ /(?:^|\s)Command=(\S+)/
-    def script = matcher.find() ? new File(matcher.group(1)) : null
+    // the fields are on one line: up to the one after Command (WorkDir, or SubmitLine)
+    def matcher = output =~ /(?:^|\s)Command=(.*?)(?=\s+(?:SubmitLine|WorkDir)=|\s*$)/
+    def script_and_args = matcher.find() ? matcher.group(1).tokenize() : []
+    def script = script_and_args ? new File(script_and_args.first()) : null
     if (!script || !script.isAbsolute() || !script.isFile()) {
         error("[zellerlab/flexprofiler] ERROR: --large_scale_slurm_resubmit: no sbatch script found for job ${job_id} (`${command.join(' ')}`: ${output.trim()}): submit the pipeline with `sbatch <script>`")
     }
-    log.info("--large_scale_slurm_resubmit: the next run will be submitted with ${script}")
-    return script.toString()
+    log.info("--large_scale_slurm_resubmit: the next run will be submitted with ${script_and_args.join(' ')}")
+    return script_and_args
 }
 
 //
@@ -700,9 +710,9 @@ def largeScaleJobScript() {
 // this job is cancelled or fails instead, the next one never starts, and SLURM removes it (--kill-on-invalid-dep). A
 // failed submission ends the chain: submit the script again to resume
 //
-def resubmitLargeScaleRun(script) {
+def resubmitLargeScaleRun(script_and_args) {
     def job_id = System.getenv('SLURM_JOB_ID')
-    def command = ['sbatch', "--dependency=afterok:${job_id}".toString(), '--kill-on-invalid-dep=yes', script.toString()]
+    def command = ['sbatch', "--dependency=afterok:${job_id}".toString(), '--kill-on-invalid-dep=yes'] + script_and_args
     try {
         def process = new ProcessBuilder(command).directory(workflow.launchDir.toFile()).redirectErrorStream(true).start()
         def output = process.inputStream.text.trim()
