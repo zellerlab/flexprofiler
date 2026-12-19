@@ -669,10 +669,10 @@ def largeScaleUnpublished(samples) {
 }
 
 //
-// --large_scale_slurm_resubmit: the sbatch script of the SLURM job running the pipeline, and its arguments (the Command of
-// the job: the absolute path of the script and the arguments given to sbatch, separated by spaces, so an argument with
-// spaces would be split): [ script, arguments... ]. An error if the executor is not slurm, if not run in a SLURM job, or if the script is not
-// found
+// --large_scale_slurm_resubmit: the sbatch script of the SLURM job running the pipeline, and its arguments: [ script,
+// arguments... ]. The script is the Command of the job (scontrol), its absolute path, which does not have the arguments
+// (SLURM 24.05.8): those are what follows the script in the submit line of the job (largeScaleJobArguments). An error if
+// the executor is not slurm, if not run in a SLURM job, or if the script is not found
 //
 def largeScaleJobScript() {
     def executor = workflow.session.config.navigate('process.executor') ?: 'local'
@@ -693,15 +693,39 @@ def largeScaleJobScript() {
     catch (Exception e) {
         error("[zellerlab/flexprofiler] ERROR: --large_scale_slurm_resubmit: `${command.join(' ')}` failed: ${e.message}")
     }
-    // the fields are on one line: up to the one after Command (WorkDir, or SubmitLine)
-    def matcher = output =~ /(?:^|\s)Command=(.*?)(?=\s+(?:SubmitLine|WorkDir)=|\s*$)/
-    def script_and_args = matcher.find() ? matcher.group(1).tokenize() : []
-    def script = script_and_args ? new File(script_and_args.first()) : null
+    def matcher = output =~ /(?:^|\s)Command=(\S+)/
+    def script = matcher.find() ? new File(matcher.group(1)) : null
     if (!script || !script.isAbsolute() || !script.isFile()) {
         error("[zellerlab/flexprofiler] ERROR: --large_scale_slurm_resubmit: no sbatch script found for job ${job_id} (`${command.join(' ')}`: ${output.trim()}): submit the pipeline with `sbatch <script>`")
     }
+    def script_and_args = [script.toString()] + largeScaleJobArguments(job_id, script.name)
     log.info("--large_scale_slurm_resubmit: the next run will be submitted with ${script_and_args.join(' ')}")
     return script_and_args
+}
+
+//
+// --large_scale_slurm_resubmit: the arguments of the sbatch script of a job: in its submit line, from the accounting
+// (sacct), what follows the first word that is the script, e.g. `sbatch --mem 1G run.sh a b` -> [ a, b ]. The line has no
+// quotes, so an argument with spaces is split. If it cannot be read, a warning, and no arguments
+//
+def largeScaleJobArguments(job_id, script_name) {
+    def command = ['sacct', '-j', job_id, '-X', '-n', '-P', '-o', 'SubmitLine']
+    def output = ''
+    try {
+        def process = new ProcessBuilder(command).redirectErrorStream(true).start()
+        output = process.inputStream.text
+        process.waitFor()
+    }
+    catch (Exception e) {
+        output = e.message
+    }
+    def words = output.tokenize()
+    def position = words.findIndexOf { word -> word.tokenize('/').last() == script_name }
+    if (position < 0) {
+        log.warn("--large_scale_slurm_resubmit: the arguments of ${script_name} could not be read (`${command.join(' ')}`: ${output.trim()}): the next run will be submitted without arguments")
+        return []
+    }
+    return words.drop(position + 1)
 }
 
 //

@@ -5,8 +5,9 @@
 // their download and the end of their preprocessing. A sample (the runs merged together: the sample and library
 // strategy with --perform_runmerging, else the run) takes one token per run, all of its runs entering together as soon
 // as one token is free (the free tokens can go below zero, by fewer than the runs of a sample), and gives them back
-// together. So a sample is never partly in, and the gate cannot hold a run that a sample in it waits for. The input
-// channel is closed once every sample has entered and given its tokens back.
+// together. A sample left out, as one of its tasks failed and was ignored, gives them back then (TokenGateObserver).
+// So a sample is never partly in, and the gate cannot hold a run that a sample in it waits for. The input channel is
+// closed once every sample has entered and given its tokens back.
 //
 // It is called from several threads (the subscribers of the channels), so its methods are synchronized.
 //

@@ -94,6 +94,8 @@ workflow FLEXPROFILER {
     def gate = autoDownloads() ? new TokenGate(downloadTokens()) : null
     if (autoDownloads()) {
         log.info("[zellerlab/flexprofiler] auto downloads: at most about ${downloadTokens()} runs between the start of their download and the end of their preprocessing")
+        // the samples left out by a task that failed with errorStrategy ignore give their tokens back too
+        TokenGateObserver.register(workflow.session, gate, { meta -> downloadUnit(meta, meta.run_accession) })
         samplesheet
             .toList()
             .subscribe { rows ->
