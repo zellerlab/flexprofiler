@@ -10,3 +10,6 @@ null/
 nf-*-reports.tsv
 fetch_flexprofiler_dbs_*.log
 slurm-*.out
+
+# Claude Code worktrees
+.claude/worktrees/
