@@ -888,8 +888,8 @@ def validateRunMerging(rows) {
     // rows: [ meta, run_accession, instrument_platform, fastq_1, fastq_2 ]
     // With pair merging, paired-end reads become single-end before run merging, so endedness can differ: with
     // --shortread_qc_mergepairs, and for amplicon reads unless --amplicon_pair_handling is none. The endedness of the
-    // runs downloaded (no fastq_1) is known only once they are downloaded: it is left out here, and
-    // READ_DOWNLOAD checks all the runs again with their downloaded reads
+    // runs downloaded (no fastq_1) is known only once they are downloaded: it is left out here, and a sample with
+    // paired-end and single-end runs once downloaded keeps only its paired-end runs (RUN_MERGING)
     def pairs_merged = params.perform_shortread_qc && params.shortread_qc_mergepairs
     // the WGS and AMPLICON runs of a sample are merged separately
     rows.groupBy { row -> [row[0].id, row[0].library_strategy] }.each { sample_strategy, sample_rows ->

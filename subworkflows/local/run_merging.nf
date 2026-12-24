@@ -17,8 +17,12 @@ workflow RUN_MERGING {
         ch_reads_for_cat_branch = reads
             .combine(runs_per_sample)
             .map { meta, input_reads, run_counts ->
-                def meta_new = meta - meta.subMap('run_accession')
-                [groupKey(meta_new, run_counts[[meta.id, meta.library_strategy]]), meta.run_accession, input_reads]
+                // single_end is left out of the group key, so that the runs of a sample with mixed endedness (known
+                // only once downloaded) are in one group: they would otherwise be in two incomplete groups, emitted only
+                // when the channel closes, which with --download_max_parallel auto (TokenGate) is never. The meta of
+                // each run is carried along, to keep its single_end (below)
+                def meta_new = meta - meta.subMap(['run_accession', 'single_end'])
+                [groupKey(meta_new, run_counts[[meta.id, meta.library_strategy]]), meta.run_accession, input_reads, meta]
             }
             // with the number of runs of each sample known, a sample is emitted as soon as its last run is
             // preprocessed, not when all the samples are (which would hold every sample's profiling until every
@@ -27,7 +31,7 @@ workflow RUN_MERGING {
             .groupTuple(remainder: true)
             // left out with --large_scale, where a task that fails is left out, as a sample whose only run failed: its batch
             // is recorded as done only if one of its tasks did fail (recordLargeScaleRun)
-            .filter { key, run_accessions, _run_reads ->
+            .filter { key, run_accessions, _run_reads, _run_metas ->
                 def left_out = run_accessions.size() != key.getGroupSize() && params.large_scale
                 if (left_out) {
                     def meta = key.getGroupTarget()
@@ -41,13 +45,25 @@ workflow RUN_MERGING {
             // contains library_strategy, so the WGS and AMPLICON runs of a sample are merged separately: the merged
             // runs are named merged_<strategy>, a single run keeps its run_accession. The group key is unwrapped, so
             // that the meta given to the tasks (and their hashes) is as before
-            .map { key, run_accessions, run_reads ->
-                def meta = key.getGroupTarget()
+            .map { key, run_accessions, run_reads, run_metas ->
+                def group_meta = key.getGroupTarget()
                 if (run_accessions.size() != key.getGroupSize()) {
-                    error("[zellerlab/flexprofiler] ERROR: run merging: sample ${meta.id} (${meta.library_strategy}) has ${key.getGroupSize()} runs in the samplesheet, but only ${run_accessions.size()} were preprocessed: ${run_accessions.sort().join(', ')}")
+                    error("[zellerlab/flexprofiler] ERROR: run merging: sample ${group_meta.id} (${group_meta.library_strategy}) has ${key.getGroupSize()} runs in the samplesheet, but only ${run_accessions.size()} were preprocessed: ${run_accessions.sort().join(', ')}")
                 }
-                def run_accession = run_accessions.size() > 1 ? "merged_${meta.library_strategy}" : run_accessions[0]
-                [meta + [run_accession: run_accession], [run_accessions, run_reads].transpose().sort { run_reads_pair -> run_reads_pair[0].toString() }.collect { run_reads_pair -> run_reads_pair[1] }.flatten()]
+                // [ run_accession, reads, meta ] of each run
+                def runs = [run_accessions, run_reads, run_metas].transpose()
+                // mixed endedness (paired-end runs and single-end runs, as downloaded or given): only the paired-end runs
+                // are kept, the single-end ones dropped, with a warning
+                if (run_metas.collect { run_meta -> run_meta.single_end }.toSet().size() > 1) {
+                    def dropped = runs.findAll { run -> run[2].single_end }.collect { run -> run[0].toString() }.sort()
+                    runs = runs.findAll { run -> !run[2].single_end }
+                    log.warn("[zellerlab/flexprofiler] run merging: sample ${group_meta.id} (${group_meta.library_strategy}) has paired-end and single-end runs: only the paired-end ones are kept (${runs.collect { run -> run[0].toString() }.sort().join(', ')}), the single-end ones dropped (${dropped.join(', ')})")
+                }
+                // the meta of a kept run, as before: the meta without run_accession, in the same key order (the task
+                // hashes depend on it), with the run_accession of the merged runs
+                def meta = runs[0][2] - runs[0][2].subMap('run_accession')
+                def run_accession = runs.size() > 1 ? "merged_${meta.library_strategy}" : runs[0][0]
+                [meta + [run_accession: run_accession], runs.sort { run -> run[0].toString() }.collect { run -> run[1] }.flatten()]
             }
             .branch { meta, run_reads ->
                 cat: (meta.single_end && run_reads.size() > 1) || (!meta.single_end && run_reads.size() > 2)

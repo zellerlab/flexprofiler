@@ -14,7 +14,6 @@ include { NODE_FETCH           } from '../../modules/local/node/fetch/main'
 include { GSA_FETCH            } from '../../modules/local/gsa/fetch/main'
 include { publishFiles         } from './utils_zellerlab_flexprofiler_pipeline'
 include { aggregationOutdir    } from './utils_zellerlab_flexprofiler_pipeline'
-include { validateRunMerging   } from './utils_zellerlab_flexprofiler_pipeline'
 include { downloadSource       } from './utils_zellerlab_flexprofiler_pipeline'
 
 workflow READ_DOWNLOAD {
@@ -56,12 +55,6 @@ workflow READ_DOWNLOAD {
         [run_meta, meta.run_accession, meta.instrument_platform, fastq_1, fastq_2]
     }
     ch_samplesheet = ch_rows.local.mix(ch_downloaded)
-
-    // with --perform_runmerging, the runs of a sample must have the same endedness, which for the downloaded runs is
-    // known only now: all the runs are checked again (validateRunMerging stops the pipeline with an error)
-    if (params.perform_runmerging) {
-        ch_samplesheet.toList().map { rows -> validateRunMerging(rows) }
-    }
 
     // --save_downloaded_fastqs: the reads of each run, with the fasterq-dump log (SRA) or the list of the downloaded files
     // (<run_accession>.node_files.tsv or .gsa_files.tsv), under downloaded_reads/<sample>/, with a
